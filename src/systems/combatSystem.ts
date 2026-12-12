@@ -22,7 +22,10 @@ export function computeDamage(
 ): number {
   let mult = 1.0;
   const isRanged =
-    attackerType === 'archer' || attackerType === 'rifleman' || attackerType === 'priest';
+    attackerType === 'archer' ||
+    attackerType === 'rifleman' ||
+    attackerType === 'priest' ||
+    attackerType === 'master_priest';
 
   if (attackerType === 'footman' || attackerType === 'knight') {
     if (targetArmorType === 'UNARMORED') mult = 1.35;

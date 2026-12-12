@@ -121,10 +121,14 @@ const UNIT_COMBAT_WEIGHT: Record<UnitType, number> = {
   rifleman: 1.85,
   cavalry: 2.1,
   knight: 2.2,
+  master_priest: 2.25,
   brawler: 2.3,
   master_assassin: 2.6,
   cannon: 2.7,
+  vanguard_cavalry: 3.1,
   spearman: 3.3,
+  champion_brawler: 3.35,
+  hero_spearman: 4.6,
 };
 
 export class BotController {
@@ -186,6 +190,9 @@ export class BotController {
       } else if (u.type === 'priest') {
         enemyRangedByLane[u.lane] += 1.4;
         enemyRangedTotal += 1.4;
+      } else if (u.type === 'master_priest') {
+        enemyRangedByLane[u.lane] += 2.1;
+        enemyRangedTotal += 2.1;
       } else if (u.type === 'cannon') {
         enemyRangedByLane[u.lane] += 2.2;
         enemyRangedTotal += 2.2;
@@ -205,12 +212,18 @@ export class BotController {
       } else if (u.type === 'cavalry') {
         enemyArmorByLane[u.lane] += 1.4;
         enemyArmorTotal += 1.4;
+      } else if (u.type === 'vanguard_cavalry') {
+        enemyArmorByLane[u.lane] += 2.2;
+        enemyArmorTotal += 2.2;
       } else if (u.type === 'knight') {
         enemyArmorByLane[u.lane] += 2.0;
         enemyArmorTotal += 2.0;
       } else if (u.type === 'spearman') {
         enemyArmorByLane[u.lane] += 2.8;
         enemyArmorTotal += 2.8;
+      } else if (u.type === 'hero_spearman') {
+        enemyArmorByLane[u.lane] += 3.8;
+        enemyArmorTotal += 3.8;
       }
     }
 
@@ -439,7 +452,10 @@ export class BotController {
       if (type === 'barracks') value += 48;
       else if (type === 'archery') value += 64;
       else if (type === 'assassin_guild') value += 68;
-      else if (type === 'sanctuary') value += 44;
+      else if (type === 'sanctuary') value += 58;
+      else if (type === 'stables') value += 62;
+      else if (type === 'arena') value += 60;
+      else if (type === 'mythic_hall') value += 78;
       else value += 26;
     }
 

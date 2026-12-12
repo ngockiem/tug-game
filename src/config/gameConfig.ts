@@ -18,12 +18,16 @@ export type UnitType =
   | 'archer'
   | 'rifleman'
   | 'priest'
+  | 'master_priest'
   | 'cavalry'
+  | 'vanguard_cavalry'
   | 'brawler'
+  | 'champion_brawler'
   | 'cannon'
   | 'assassin'
   | 'master_assassin'
-  | 'spearman';
+  | 'spearman'
+  | 'hero_spearman';
 
 export interface BuildingMeta {
   label: string;
@@ -116,7 +120,7 @@ export const BUILDING_META: Record<BuildingType, BuildingMeta> = {
     requiredCastleTier: 2,
     baseSpriteKey: 'building_sanctuary',
     upgradeCost: 220,
-    upgradeLabel: 'Nâng Pháp Sư Cấm Đánh',
+    upgradeLabel: 'Nâng Đại Pháp Sư',
   },
   stables: {
     label: 'Chuồng Kỵ Binh',
@@ -125,7 +129,7 @@ export const BUILDING_META: Record<BuildingType, BuildingMeta> = {
     spawnInterval: 14.5,
     requiredCastleTier: 2,
     baseSpriteKey: 'building_stables',
-    upgradeLabel: 'Nâng Kỵ Binh ★Lv2',
+    upgradeLabel: 'Nâng Kỵ Binh Tiên Phong',
   },
   arena: {
     label: 'Đấu Trường Lực Sĩ',
@@ -134,7 +138,7 @@ export const BUILDING_META: Record<BuildingType, BuildingMeta> = {
     spawnInterval: 15,
     requiredCastleTier: 2,
     baseSpriteKey: 'building_arena',
-    upgradeLabel: 'Nâng Lực Sĩ ★Lv2',
+    upgradeLabel: 'Nâng Lực Sĩ Vô Địch',
   },
   workshop: {
     label: 'Công Xưởng Pháo',
@@ -152,7 +156,7 @@ export const BUILDING_META: Record<BuildingType, BuildingMeta> = {
     spawnInterval: 15,
     requiredCastleTier: 3,
     baseSpriteKey: 'building_mythic_hall',
-    upgradeLabel: 'Nâng Tướng Quân ★Lv2',
+    upgradeLabel: 'Nâng Chiến Thần Tướng Quân',
   },
 };
 
@@ -238,6 +242,23 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     arcHeight: 22,
     projectileDuration: 340,
   },
+  master_priest: {
+    name: 'Đại Pháp Sư',
+    animKey: 'master_priest',
+    hp: 260,
+    speed: 74,
+    damage: 36,
+    range: 250,
+    cooldown: 1.35,
+    bounty: 34,
+    armor: 2,
+    armorType: 'LIGHT',
+    scale: 0.26,
+    hpBarOffsetY: 58,
+    projectile: 'proj_holy',
+    arcHeight: 22,
+    projectileDuration: 320,
+  },
   cavalry: {
     name: 'Kỵ Binh Xung Kích',
     animKey: 'cavalry',
@@ -252,6 +273,20 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     scale: 0.27,
     hpBarOffsetY: 64,
   },
+  vanguard_cavalry: {
+    name: 'Kỵ Binh Tiên Phong',
+    animKey: 'vanguard_cavalry',
+    hp: 660,
+    speed: 120,
+    damage: 68,
+    range: 56,
+    cooldown: 1.1,
+    bounty: 42,
+    armor: 8,
+    armorType: 'HEAVY',
+    scale: 0.29,
+    hpBarOffsetY: 68,
+  },
   brawler: {
     name: 'Lực Sĩ Đấu Trường',
     animKey: 'brawler',
@@ -265,6 +300,20 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     armorType: 'LIGHT',
     scale: 0.26,
     hpBarOffsetY: 60,
+  },
+  champion_brawler: {
+    name: 'Lực Sĩ Vô Địch',
+    animKey: 'champion_brawler',
+    hp: 760,
+    speed: 82,
+    damage: 52,
+    range: 54,
+    cooldown: 1.15,
+    bounty: 44,
+    armor: 6,
+    armorType: 'LIGHT',
+    scale: 0.28,
+    hpBarOffsetY: 66,
   },
   cannon: {
     name: 'Pháo Công Thành',
@@ -326,6 +375,20 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     armorType: 'HEAVY',
     scale: 0.23,
     hpBarOffsetY: 52,
+  },
+  hero_spearman: {
+    name: 'Chiến Thần Tướng Quân',
+    animKey: 'hero_spearman',
+    hp: 1020,
+    speed: 94,
+    damage: 82,
+    range: 64,
+    cooldown: 1.05,
+    bounty: 65,
+    armor: 13,
+    armorType: 'HEAVY',
+    scale: 0.25,
+    hpBarOffsetY: 56,
   },
 };
 

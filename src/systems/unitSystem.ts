@@ -17,16 +17,20 @@ const MELEE_UNIT_TYPES: ReadonlySet<UnitType> = new Set([
   'footman',
   'knight',
   'cavalry',
+  'vanguard_cavalry',
   'brawler',
+  'champion_brawler',
   'assassin',
   'master_assassin',
   'spearman',
+  'hero_spearman',
 ]);
 
 const RANGED_UNIT_TYPES: ReadonlySet<UnitType> = new Set([
   'archer',
   'rifleman',
   'priest',
+  'master_priest',
 ]);
 
 const LANE_CORRIDOR_HALF_WIDTH = 86;
@@ -65,6 +69,22 @@ export class UnitSystem {
 
   private isAssassinType(type: UnitType): boolean {
     return type === 'assassin' || type === 'master_assassin';
+  }
+
+  private isPriestType(type: UnitType): boolean {
+    return type === 'priest' || type === 'master_priest';
+  }
+
+  private isCavalryType(type: UnitType): boolean {
+    return type === 'cavalry' || type === 'vanguard_cavalry';
+  }
+
+  private isBrawlerType(type: UnitType): boolean {
+    return type === 'brawler' || type === 'champion_brawler';
+  }
+
+  private isCommanderType(type: UnitType): boolean {
+    return type === 'spearman' || type === 'hero_spearman';
   }
 
   private unitHasActiveTrueSight(u: Unit): boolean {
@@ -165,19 +185,23 @@ export class UnitSystem {
 
     const unitHasFireArrows = b.type === 'archery' && Boolean(ownerCmd?.hasFireArrows);
     const rangeOffset = cfg.range > 100 ? Phaser.Math.Between(-20, 12) : 0;
-    const isPriest = type === 'priest';
-    const isCommander = type === 'spearman';
+    const isPriest = this.isPriestType(type);
+    const isCommander = this.isCommanderType(type);
 
     this.units.push({
       type,
       side: b.side,
       ownerId: b.ownerId,
       lane: b.lane,
-      canDisarm: isPriest && b.upgraded,
+      canDisarm: type === 'master_priest' || (isPriest && b.upgraded),
       hasFireArrows: unitHasFireArrows,
       hasTrueSight: isPriest || isCommander,
       trueSightTimer: 0,
-      trueSightRadius: isPriest ? getUnitEffectiveRange(type, rangeOffset) : 240,
+      trueSightRadius: isPriest
+        ? getUnitEffectiveRange(type, rangeOffset)
+        : type === 'hero_spearman'
+          ? 280
+          : 240,
       noEnemyWalkTimer: 0,
       isStealthed: false,
       laneOffsetY: Phaser.Math.Between(-30, 30),
@@ -285,7 +309,7 @@ export class UnitSystem {
   }
 
   private applyStun(target: Unit, duration: number) {
-    if (target.type === 'brawler' || target.state === 'DEAD') return;
+    if (this.isBrawlerType(target.type) || target.state === 'DEAD') return;
     target.stunnedTimer = Math.max(target.stunnedTimer, duration);
   }
 
@@ -357,7 +381,7 @@ export class UnitSystem {
   private hasNearbyCavalryAlly(me: Unit, allyRadius = 95): boolean {
     let count = 0;
     for (const o of this.units) {
-      if (o.state === 'DEAD' || o.side !== me.side || o.type !== 'cavalry') {
+      if (o.state === 'DEAD' || o.side !== me.side || !this.isCavalryType(o.type)) {
         continue;
       }
       if (Math.hypot(o.x - me.x, o.y - me.y) <= allyRadius) {
@@ -383,17 +407,20 @@ export class UnitSystem {
   }
 
   private tryCavalryCharge(u: Unit): boolean {
-    if (u.type !== 'cavalry' || u.isCharging || u.chargeCooldownTimer > 0) return false;
+    if (!this.isCavalryType(u.type) || u.isCharging || u.chargeCooldownTimer > 0) return false;
     if (!this.hasNearbyCavalryAlly(u, 95)) return false;
 
     const target = this.findChargeTarget(u, 85, 175);
     if (!target) return false;
 
+    const isLv2 = u.type === 'vanguard_cavalry';
+    const animKey = UNIT_STATS[u.type].animKey;
+
     u.isCharging = true;
-    u.chargeCooldownTimer = 7.5;
+    u.chargeCooldownTimer = isLv2 ? 6.5 : 7.5;
     u.state = 'CAST';
     u.sprite.stop();
-    u.sprite.setTexture('cavalry_skill_0');
+    u.sprite.setTexture(`${animKey}_skill_0`);
     u.sprite.setFlipX(target.x < u.x);
     u.statusText.setText('🐎 Húc!');
 
@@ -423,7 +450,7 @@ export class UnitSystem {
       },
       onComplete: () => {
         if (u.state === 'DEAD') return;
-        u.sprite.setTexture('cavalry_skill_1');
+        u.sprite.setTexture(`${animKey}_skill_1`);
         this.playVfx('vfx_explosion', clampedDest.x, clampedDest.y - 16, 0.26);
 
         const hitUnit =
@@ -438,14 +465,14 @@ export class UnitSystem {
               );
 
         if (hitUnit) {
-          const chargeDmg = Math.round(u.damage * 2.5);
+          const chargeDmg = Math.round(u.damage * (isLv2 ? 2.75 : 2.5));
           this.applyHit(u.side, u.ownerId, u.type, hitUnit, chargeDmg, false);
 
           if (hitUnit.state !== 'DEAD') {
-            this.applyStun(hitUnit, 1.25);
+            this.applyStun(hitUnit, isLv2 ? 1.4 : 1.25);
             const pushDirX = dx / dist;
             const pushDirY = dy / dist;
-            const knockbackDist = 58;
+            const knockbackDist = isLv2 ? 68 : 58;
             const pushed = this.clampToAllowedCorridor(
               hitUnit.lane,
               hitUnit.x,
@@ -464,7 +491,7 @@ export class UnitSystem {
             u.isCharging = false;
             u.state = 'WALK';
             u.statusText.setText('');
-            u.sprite.play('cavalry_walk');
+            u.sprite.play(`${animKey}_walk`);
           }
         });
       },
@@ -508,7 +535,11 @@ export class UnitSystem {
   }
 
   private tryBrawlerThrowMeleeAlly(brawler: Unit): boolean {
-    if (brawler.type !== 'brawler' || brawler.isTossingAlly || brawler.tossCooldownTimer > 0) {
+    if (
+      !this.isBrawlerType(brawler.type) ||
+      brawler.isTossingAlly ||
+      brawler.tossCooldownTimer > 0
+    ) {
       return false;
     }
 
@@ -518,11 +549,14 @@ export class UnitSystem {
     const rangedTarget = this.findEnemyRangedTarget(brawler, 120, 285);
     if (!rangedTarget) return false;
 
+    const isLv2 = brawler.type === 'champion_brawler';
+    const animKey = UNIT_STATS[brawler.type].animKey;
+
     brawler.isTossingAlly = true;
-    brawler.tossCooldownTimer = 9.0;
+    brawler.tossCooldownTimer = isLv2 ? 7.5 : 9.0;
     brawler.state = 'CAST';
     brawler.sprite.stop();
-    brawler.sprite.setTexture('brawler_skill_0');
+    brawler.sprite.setTexture(`${animKey}_skill_0`);
     brawler.sprite.setFlipX(rangedTarget.x < brawler.x);
     brawler.statusText.setText('💪 Ném!');
 
@@ -549,7 +583,7 @@ export class UnitSystem {
 
     this.deps.scene.time.delayedCall(120, () => {
       if (brawler.state !== 'DEAD') {
-        brawler.sprite.setTexture('brawler_skill_1');
+        brawler.sprite.setTexture(`${animKey}_skill_1`);
       }
     });
 
@@ -581,7 +615,7 @@ export class UnitSystem {
           this.syncUnitVisuals(meleeAlly);
         }
 
-        const stunRadius = 64;
+        const stunRadius = isLv2 ? 76 : 64;
         this.playVfx('vfx_explosion', destX, destY - 12, 0.34);
 
         for (const enemy of this.units) {
@@ -590,7 +624,7 @@ export class UnitSystem {
           }
           const d = Math.hypot(enemy.x - destX, enemy.y - destY);
           if (d <= stunRadius) {
-            this.applyStun(enemy, 1.05);
+            this.applyStun(enemy, isLv2 ? 1.25 : 1.05);
             const isSiegeVehicle = enemy.type === 'cannon';
             const impactDmg = isSiegeVehicle
               ? Math.round(brawler.damage * 1.85)
@@ -634,7 +668,7 @@ export class UnitSystem {
           brawler.isTossingAlly = false;
           brawler.state = 'WALK';
           brawler.statusText.setText('');
-          brawler.sprite.play('brawler_walk');
+          brawler.sprite.play(`${animKey}_walk`);
         }
       },
     });
@@ -679,7 +713,7 @@ export class UnitSystem {
         u.sprite.play(`${cfg.animKey}_${u.state === 'ATTACK' ? 'attack' : 'walk'}`);
       }
 
-      if (u.stunnedTimer > 0 && u.type !== 'brawler') {
+      if (u.stunnedTimer > 0 && !this.isBrawlerType(u.type)) {
         u.stunnedTimer = Math.max(0, u.stunnedTimer - dt);
         u.isAiming = false;
         u.aimTimer = 0;
@@ -752,7 +786,7 @@ export class UnitSystem {
       if (this.tryCavalryCharge(u)) continue;
       if (this.tryBrawlerThrowMeleeAlly(u)) continue;
 
-      if (u.type === 'priest' && u.disarmedTimer <= 0) {
+      if (this.isPriestType(u.type) && u.disarmedTimer <= 0) {
         if (u.healCooldownTimer <= 0) {
           const ally = this.units.find(
             (o) =>
@@ -763,9 +797,9 @@ export class UnitSystem {
               Math.hypot(o.x - u.x, o.y - u.y) <= getUnitEffectiveRange(u.type, u.rangeOffset)
           );
           if (ally) {
-            u.healCooldownTimer = 3.0;
+            u.healCooldownTimer = u.type === 'master_priest' ? 2.4 : 3.0;
             u.state = 'ATTACK';
-            u.sprite.play('priest_attack');
+            u.sprite.play(`${cfg.animKey}_attack`);
             ally.hp = Math.min(ally.maxHp, ally.hp + Math.round(ally.maxHp * (2 / 3)));
             ally.hpBar.width = 38 * (ally.hp / ally.maxHp);
             this.playVfx('vfx_holy', ally.x, ally.y - 25, 0.28);
@@ -774,7 +808,7 @@ export class UnitSystem {
         }
 
         if (u.canDisarm && u.disarmCooldownTimer <= 0) {
-          const aoeRadius = 1.2 * TILE_SIZE;
+          const aoeRadius = (u.type === 'master_priest' ? 1.4 : 1.2) * TILE_SIZE;
           const cluster = this.findEnemyCluster(u, aoeRadius);
           if (cluster) {
             this.castDisarm(u, cluster.x, cluster.y, aoeRadius);
@@ -1633,11 +1667,14 @@ export class UnitSystem {
   }
 
   private castDisarm(priest: Unit, tx: number, ty: number, radius: number) {
+    const isLv2 = priest.type === 'master_priest';
+    const animKey = UNIT_STATS[priest.type].animKey;
+
     priest.isCastingDisarm = true;
-    priest.disarmCooldownTimer = 11.0;
+    priest.disarmCooldownTimer = isLv2 ? 9.5 : 11.0;
     priest.state = 'CAST';
     priest.sprite.stop();
-    priest.sprite.setTexture('priest_skill_0');
+    priest.sprite.setTexture(`${animKey}_skill_0`);
     priest.statusText.setText('✨ Niệm chú...');
 
     const ring = this.deps.scene.add
@@ -1646,6 +1683,9 @@ export class UnitSystem {
       .setDepth(10);
 
     this.deps.scene.time.delayedCall(1000, () => {
+      if (priest.state !== 'DEAD') {
+        priest.sprite.setTexture(`${animKey}_skill_1`);
+      }
       if (ring.active) ring.setFillStyle(0x805ad5, 0.4);
       for (const e of this.units) {
         if (
@@ -1654,7 +1694,7 @@ export class UnitSystem {
           this.canSideSeeUnit(priest.side, e) &&
           Math.hypot(e.x - tx, e.y - ty) <= radius
         ) {
-          e.disarmedTimer = 1.8;
+          e.disarmedTimer = isLv2 ? 2.2 : 1.8;
           this.playVfx('vfx_holy', e.x, e.y - 25, 0.2);
         }
       }
@@ -1666,6 +1706,7 @@ export class UnitSystem {
         priest.isCastingDisarm = false;
         priest.state = 'WALK';
         priest.statusText.setText('');
+        priest.sprite.play(`${animKey}_walk`);
       }
     });
   }

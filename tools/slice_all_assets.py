@@ -110,22 +110,31 @@ if __name__ == "__main__":
         ["attack_0", "attack_1", "attack_2", "attack_3"],
         ["skill_0", "skill_1", "taunt_0", "death_0"],
     ]
+    human_raw_dir = os.path.join(BASE, "raw_sheets", "human")
     human_units = [
         "footman",
         "archer",
         "knight",
         "rifleman",
         "priest",
+        "master_priest",
         "cannon",
         "cavalry",
+        "vanguard_cavalry",
         "brawler",
+        "champion_brawler",
         "assassin",
         "master_assassin",
         "spearman",
+        "hero_spearman",
     ]
+    for entry in sorted(os.listdir(human_raw_dir)):
+        if entry not in human_units and os.path.exists(os.path.join(human_raw_dir, entry, "actions.png")):
+            human_units.append(entry)
+
     for unit in human_units:
         slice_grid_3x4(
-            os.path.join(BASE, "raw_sheets", "human", unit, "actions.png"),
+            os.path.join(human_raw_dir, unit, "actions.png"),
             os.path.abspath(os.path.join(BASE, "..", "public", "assets", "factions", "human", "units", unit)),
             unit_frames,
         )

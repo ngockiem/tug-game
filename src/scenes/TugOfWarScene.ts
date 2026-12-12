@@ -23,14 +23,18 @@ const BASE_SPRITE_UNITS = [
   'footman',
   'knight',
   'cavalry',
+  'vanguard_cavalry',
   'brawler',
+  'champion_brawler',
   'archer',
   'rifleman',
   'priest',
+  'master_priest',
   'cannon',
   'assassin',
   'master_assassin',
   'spearman',
+  'hero_spearman',
 ] as const;
 
 const WAVE_INTERVAL_SEC = 20.0;

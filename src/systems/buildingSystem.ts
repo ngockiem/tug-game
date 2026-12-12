@@ -180,11 +180,11 @@ export class BuildingSystem {
   public getUnitTypeForBuilding(b: Building): UnitType {
     if (b.type === 'barracks') return b.upgraded ? 'knight' : 'footman';
     if (b.type === 'archery') return b.upgraded ? 'rifleman' : 'archer';
-    if (b.type === 'sanctuary') return 'priest';
-    if (b.type === 'stables') return 'cavalry';
-    if (b.type === 'arena') return 'brawler';
+    if (b.type === 'sanctuary') return b.upgraded ? 'master_priest' : 'priest';
+    if (b.type === 'stables') return b.upgraded ? 'vanguard_cavalry' : 'cavalry';
+    if (b.type === 'arena') return b.upgraded ? 'champion_brawler' : 'brawler';
     if (b.type === 'assassin_guild') return b.upgraded ? 'master_assassin' : 'assassin';
-    if (b.type === 'mythic_hall') return 'spearman';
+    if (b.type === 'mythic_hall') return b.upgraded ? 'hero_spearman' : 'spearman';
     return 'cannon';
   }
 
