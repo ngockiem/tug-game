@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
-import { ArmorType, Side, UNIT_STATS, UnitType } from '../config/gameConfig';
+import { ArmorType, UNIT_STATS, UnitType } from '../config/gameConfig';
+import { EntityFaction } from '../types/gameTypes';
 
 export interface BurningZone {
-  side: Side;
+  side: EntityFaction;
   x: number;
   y: number;
   radius: number;
@@ -32,6 +33,11 @@ export function computeDamage(
     else if (targetArmorType === 'ARMORED') mult = hasFireArrows ? 0.9 : 0.78;
   } else if (attackerType === 'rifleman') {
     mult = targetArmorType === 'ARMORED' ? 1.25 : 1.0;
+  } else if (attackerType === 'assassin' || attackerType === 'master_assassin') {
+    if (targetArmorType === 'UNARMORED') mult = 1.35;
+    else if (targetArmorType === 'LIGHT') mult = 1.1;
+    else if (targetArmorType === 'HEAVY') mult = 0.55;
+    else if (targetArmorType === 'SIEGE') mult = 0.5;
   } else if (attackerType === 'cannon' || attackerType === 'TOWER') {
     if (targetArmorType === 'SIEGE') mult = 1.25;
     else if (targetArmorType === 'ARMORED') mult = 0.85;
