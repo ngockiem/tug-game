@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>2.5D Tug of War - Human Campaign</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #12141a;
+      color: #f0f0f0;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #hud-top {
+      width: 1240px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #202430;
+      padding: 8px 18px;
+      border-radius: 8px 8px 0 0;
+      border: 1px solid #3a3f52;
+      font-size: 14px;
+    }
+    .gold-badge { color: #ffd700; font-weight: bold; font-size: 17px; }
+    #game-container {
+      border-left: 1px solid #3a3f52;
+      border-right: 1px solid #3a3f52;
+      line-height: 0;
+      cursor: grab;
+    }
+    #game-container:active { cursor: grabbing; }
+    #hud-bottom {
+      width: 1240px;
+      background: #202430;
+      padding: 10px 16px;
+      border-radius: 0 0 8px 8px;
+      border: 1px solid #3a3f52;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    #minimap-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    #minimap {
+      width: 360px;
+      height: 82px;
+      background: #2b4420;
+      border: 2px solid #5a657d;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .minimap-hint { font-size: 11px; color: #9aa5b8; }
+    #control-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    #selection-info {
+      color: #cbd5e0;
+      font-size: 13px;
+      min-height: 18px;
+    }
+    button {
+      background: #363d4f;
+      color: white;
+      border: 1px solid #525d78;
+      padding: 7px 12px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      transition: 0.12s;
+    }
+    button:hover:not(:disabled) { background: #485269; border-color: #8896b8; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    button.btn-primary { background: #2b6cb0; border-color: #4299e1; }
+    button.btn-upgrade { background: #b7791f; border-color: #ecc94b; }
+    button.btn-danger { background: #9b2c2c; border-color: #f56565; }
+  </style>
+</head>
+<body>
+  <div id="hud-top">
+    <div>🛡️ <b>Phe Trái (Loài Người - Tier <span id="tier-text">1</span>)</b> — <span class="gold-badge">💰 <span id="gold-text">350</span> Vàng</span> (+12/s)</div>
+    <div id="match-status">Kéo chuột trái hoặc bấm W / A / X / D để di chuyển camera • Chọn ô đất ở 2 góc căn cứ để xây nhà</div>
+    <div>🤖 <b>Phe Phải (Bot - Tier <span id="bot-tier-text">1</span>)</b></div>
+  </div>
+
+  <div id="game-container"></div>
+
+  <div id="hud-bottom">
+    <div id="minimap-wrap">
+      <canvas id="minimap" width="360" height="82"></canvas>
+      <div class="minimap-hint">🗺️ Bản đồ chiến thuật 4800×1100</div>
+    </div>
+    <div id="control-panel">
+      <div id="controls">Chọn một ô đất ở cụm trên hoặc cụm dưới căn cứ trái...</div>
+      <div id="selection-info"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
