@@ -363,6 +363,18 @@ export class TugOfWarScene extends Phaser.Scene {
       frameRate: 12,
       repeat: 0,
     });
+
+    if (!this.textures.exists('proj_bullet')) {
+      const bg = this.make.graphics({ x: 0, y: 0 }, false);
+      bg.fillStyle(0xfef08a, 0.5);
+      bg.fillRect(0, 2, 6, 1);
+      bg.fillStyle(0xf59e0b, 1);
+      bg.fillRoundedRect(5, 1, 7, 3, 1);
+      bg.fillStyle(0xffffff, 1);
+      bg.fillEllipse(13, 2.5, 4, 2.5);
+      bg.generateTexture('proj_bullet', 16, 5);
+      bg.destroy();
+    }
   }
 
   private drawMap() {

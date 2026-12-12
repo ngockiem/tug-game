@@ -298,6 +298,7 @@ export class UnitSystem {
           u.isStealthed = true;
           u.sprite.setAlpha(0.6);
           u.statusText.setText('👻 Tàng hình');
+          this.playSmokePuffVfx(u.x, u.y - 20);
           if (u.state === 'WALK' && u.ambushPoseTimer <= 0 && u.stunnedTimer <= 0) {
             u.sprite.play(`${UNIT_STATS[u.type].animKey}_walk`);
           }
@@ -438,20 +439,25 @@ export class UnitSystem {
       startY + (dy / dist) * dashDist
     );
 
+    let trailTick = 0;
     this.deps.scene.tweens.add({
       targets: u,
       x: clampedDest.x,
       y: clampedDest.y,
       duration: 240,
       ease: 'Cubic.easeIn',
-      onUpdate: () => {
+      onUpdate: (_tw, _target, _key, _val, _prev) => {
         if (u.state === 'DEAD') return;
         this.syncUnitVisuals(u);
+        trailTick++;
+        if (trailTick % 3 === 0) {
+          this.playDashDustVfx(u.x, u.y - 8, isLv2);
+        }
       },
       onComplete: () => {
         if (u.state === 'DEAD') return;
         u.sprite.setTexture(`${animKey}_skill_1`);
-        this.playVfx('vfx_explosion', clampedDest.x, clampedDest.y - 16, 0.26);
+        this.playChargeImpactVfx(clampedDest.x, clampedDest.y - 16, dx / dist, dy / dist, isLv2);
 
         const hitUnit =
           target.state !== 'DEAD' &&
@@ -587,6 +593,21 @@ export class UnitSystem {
       }
     });
 
+    const stunRadius = isLv2 ? 76 : 64;
+    const landingMarker = this.deps.scene.add
+      .circle(destX, destY, stunRadius * 0.72, isLv2 ? 0xf59e0b : 0xd97706, 0.14)
+      .setStrokeStyle(1.5, isLv2 ? 0xfef08a : 0xfbbf24, 0.75)
+      .setDepth(8);
+    this.deps.scene.tweens.add({
+      targets: landingMarker,
+      scaleX: 1.15,
+      scaleY: 1.15,
+      alpha: 0.45,
+      yoyo: true,
+      repeat: -1,
+      duration: 140,
+    });
+
     this.deps.scene.tweens.addCounter({
       from: 0,
       to: 1,
@@ -602,6 +623,7 @@ export class UnitSystem {
         this.syncUnitVisuals(meleeAlly);
       },
       onComplete: () => {
+        if (landingMarker.active) landingMarker.destroy();
         if (meleeAlly.state !== 'DEAD') {
           meleeAlly.x = destX;
           meleeAlly.y = destY;
@@ -615,8 +637,7 @@ export class UnitSystem {
           this.syncUnitVisuals(meleeAlly);
         }
 
-        const stunRadius = isLv2 ? 76 : 64;
-        this.playVfx('vfx_explosion', destX, destY - 12, 0.34);
+        this.playGroundSlamVfx(destX, destY, stunRadius, isLv2);
 
         for (const enemy of this.units) {
           if (enemy.state === 'DEAD' || enemy.side === brawler.side) {
@@ -777,11 +798,15 @@ export class UnitSystem {
           if (activeTarget) {
             this.fireRiflemanAimedShot(u, activeTarget);
           }
-          u.state = 'WALK';
-          u.sprite.play(`${cfg.animKey}_walk`);
+          u.state = 'ATTACK';
+          if (u.ambushPoseTimer <= 0) {
+            u.sprite.play(`${cfg.animKey}_attack`);
+          }
         }
         continue;
       }
+
+      if (u.type === 'rifleman' && u.ambushPoseTimer > 0) continue;
 
       if (this.tryCavalryCharge(u)) continue;
       if (this.tryBrawlerThrowMeleeAlly(u)) continue;
@@ -802,7 +827,7 @@ export class UnitSystem {
             u.sprite.play(`${cfg.animKey}_attack`);
             ally.hp = Math.min(ally.maxHp, ally.hp + Math.round(ally.maxHp * (2 / 3)));
             ally.hpBar.width = 38 * (ally.hp / ally.maxHp);
-            this.playVfx('vfx_holy', ally.x, ally.y - 25, 0.28);
+            this.playVfx('vfx_holy', ally.x, ally.y - 22, 0.22);
             continue;
           }
         }
@@ -840,10 +865,14 @@ export class UnitSystem {
           u.sprite.stop();
           continue;
         }
-        if (u.state !== 'ATTACK') {
+        const justEnteredAttack = u.state !== 'ATTACK';
+        if (justEnteredAttack) {
           u.state = 'ATTACK';
           if (u.ambushPoseTimer <= 0) {
             u.sprite.play(`${cfg.animKey}_attack`);
+          }
+          if (u.type === 'rifleman' && u.cooldownTimer <= 0) {
+            u.cooldownTimer = 0.2;
           }
         }
         if (u.cooldownTimer <= 0) {
@@ -855,6 +884,7 @@ export class UnitSystem {
             u.sprite.stop();
             u.sprite.setTexture('rifleman_skill_0');
             u.statusText.setText('🎯 Ngắm 1.1s');
+            this.playScopeGlintVfx(u.x + (target.x < u.x ? -12 : 12), u.y - 32);
             continue;
           }
           u.cooldownTimer = u.attackCooldown;
@@ -963,8 +993,8 @@ export class UnitSystem {
           : getLaneY(u.lane, rawNextX);
       rawNextY = prevY + (laneCenterY - prevY) * Math.min(1, dt * 5.0);
     } else if (u.rerouteLane !== null) {
-      const nearOwnSide = u.side === 'LEFT' ? prevX <= WORLD_WIDTH / 2 : prevX >= WORLD_WIDTH / 2;
-      const doorX = nearOwnSide ? 1190 : WORLD_WIDTH - 1190;
+      // Đảo đường cứu nhà: luôn quay về cửa căn cứ của chính phe mình để rẽ sang lane kia
+      const doorX = u.side === 'LEFT' ? 1190 : WORLD_WIDTH - 1190;
       const stepDir = Math.sign(doorX - prevX) || -dir;
       rawNextX = prevX + stepDir * moveSpeed * dt;
       facingLeft = stepDir < 0;
@@ -1678,15 +1708,41 @@ export class UnitSystem {
     priest.statusText.setText('✨ Niệm chú...');
 
     const ring = this.deps.scene.add
-      .circle(tx, ty, radius, 0x9f7aea, 0.22)
-      .setStrokeStyle(2, 0xd6bcfa, 0.9)
+      .circle(tx, ty, radius, 0x9f7aea, 0.14)
+      .setStrokeStyle(2, isLv2 ? 0xe9d5ff : 0xd6bcfa, 0.9)
       .setDepth(10);
+    const innerRing = this.deps.scene.add
+      .circle(tx, ty, radius * 0.92, 0xc084fc, 0.06)
+      .setStrokeStyle(1.5, 0xf3e8ff, 0.85)
+      .setDepth(11);
+
+    this.deps.scene.tweens.add({
+      targets: innerRing,
+      scaleX: 0.2,
+      scaleY: 0.2,
+      alpha: 0.9,
+      duration: 980,
+      ease: 'Quad.easeIn',
+    });
 
     this.deps.scene.time.delayedCall(1000, () => {
       if (priest.state !== 'DEAD') {
         priest.sprite.setTexture(`${animKey}_skill_1`);
       }
-      if (ring.active) ring.setFillStyle(0x805ad5, 0.4);
+      if (innerRing.active) innerRing.destroy();
+      if (ring.active) {
+        ring.setFillStyle(0x9333ea, 0.26);
+        this.deps.scene.tweens.add({
+          targets: ring,
+          scaleX: 1.15,
+          scaleY: 1.15,
+          alpha: 0,
+          duration: 500,
+          ease: 'Quad.easeOut',
+          onComplete: () => ring.active && ring.destroy(),
+        });
+      }
+      this.playArcaneSealBurstVfx(tx, ty, radius, isLv2);
       for (const e of this.units) {
         if (
           e.state !== 'DEAD' &&
@@ -1695,10 +1751,9 @@ export class UnitSystem {
           Math.hypot(e.x - tx, e.y - ty) <= radius
         ) {
           e.disarmedTimer = isLv2 ? 2.2 : 1.8;
-          this.playVfx('vfx_holy', e.x, e.y - 25, 0.2);
+          this.playVfx('vfx_holy', e.x, e.y - 22, 0.14);
         }
       }
-      this.deps.scene.time.delayedCall(1800, () => ring.active && ring.destroy());
     });
 
     this.deps.scene.time.delayedCall(2000, () => {
@@ -1736,11 +1791,17 @@ export class UnitSystem {
     const boostMult = u.damageBoostTimer > 0 ? 1.1 : 1.0;
     const aimedDmg = u.damage * boostMult * mult;
     const pos = this.getTargetPosition(target);
+    const facingLeft = pos.x < u.x;
+    const muzzleX = u.x + (facingLeft ? -16 : 16);
+    const muzzleY = u.y - 25;
 
+    u.ambushPoseTimer = 0.3;
+    u.sprite.stop();
     u.sprite.setTexture('rifleman_skill_1');
+    this.playMuzzleFlashVfx(muzzleX, muzzleY, facingLeft ? -1 : 1, true);
     this.fireParabolic(
-      u.x,
-      u.y - 28,
+      muzzleX,
+      muzzleY,
       pos.x,
       pos.y,
       u.side,
@@ -1748,13 +1809,14 @@ export class UnitSystem {
       u.ownerId,
       u.type,
       aimedDmg,
-      'proj_magic_arrow',
-      4,
-      170,
+      'proj_bullet',
+      1,
+      150,
       0,
       0,
       false,
-      false
+      false,
+      true
     );
   }
 
@@ -1792,9 +1854,15 @@ export class UnitSystem {
         splashR = 44;
         splashRatio = 0.1;
       }
+      const facingLeft = tx < u.x;
+      const sx = u.type === 'rifleman' ? u.x + (facingLeft ? -16 : 16) : u.x;
+      const sy = u.type === 'rifleman' ? u.y - 25 : u.y - 28;
+      if (u.type === 'rifleman') {
+        this.playMuzzleFlashVfx(sx, sy, facingLeft ? -1 : 1, false);
+      }
       this.fireParabolic(
-        u.x,
-        u.y - 28,
+        sx,
+        sy,
         tx,
         ty,
         u.side,
@@ -1819,6 +1887,7 @@ export class UnitSystem {
       u.ambushPoseTimer = 0.35;
       u.sprite.stop();
       u.sprite.setTexture(`${u.type}_skill_1`);
+      this.playAmbushSlashVfx(tx, ty - 22, u.x < tx ? 1 : -1, u.type === 'master_assassin');
     }
 
     if (wasStealthed && u.type === 'master_assassin') {
@@ -1865,32 +1934,59 @@ export class UnitSystem {
     splashR: number,
     splashRatio: number,
     fireZone: boolean,
-    isFireArrow: boolean
+    isFireArrow: boolean,
+    isAimedFlash = false
   ) {
+    const projScale =
+      projKey === 'proj_bullet'
+        ? isAimedFlash
+          ? 1.0
+          : 0.85
+        : projKey === 'proj_arrow'
+          ? 0.1
+          : projKey === 'proj_magic_arrow'
+            ? attacker === 'TOWER'
+              ? 0.16
+              : 0.12
+            : projKey === 'proj_holy'
+              ? 0.11
+              : projKey === 'proj_cannonball'
+                ? 0.24
+                : 0.18;
+    const dest = { x: ex, y: ey - 18 };
+    const travelDist = Math.hypot(dest.x - sx, dest.y - sy);
+    const effectiveDur =
+      projKey === 'proj_bullet'
+        ? Math.max(55, Math.round((travelDist / (isAimedFlash ? 1450 : 1150)) * 1000))
+        : dur;
+
     const proj = this.deps.scene.add
       .image(sx, sy, projKey)
-      .setScale(projKey === 'proj_cannonball' ? 0.28 : 0.22)
+      .setScale(projScale)
+      .setRotation(Math.atan2(dest.y - sy, dest.x - sx))
       .setDepth(1200);
-    const dest = { x: ex, y: ey - 18 };
     let px = sx;
     let py = sy;
 
     this.deps.scene.tweens.addCounter({
       from: 0,
       to: 1,
-      duration: dur,
+      duration: effectiveDur,
       onUpdate: (tw) => {
         const t = tw.getValue() ?? 0;
         const cx = Phaser.Math.Linear(sx, dest.x, t);
         const cy = Phaser.Math.Linear(sy, dest.y, t) - 4 * arcH * t * (1 - t);
-        proj.setPosition(cx, cy).setRotation(Math.atan2(cy - py, cx - px));
+        proj.setPosition(cx, cy);
+        if (Math.hypot(cx - px, cy - py) > 0.25) {
+          proj.setRotation(Math.atan2(cy - py, cx - px));
+        }
         px = cx;
         py = cy;
       },
       onComplete: () => {
         proj.destroy();
-        if (splashR > 0) this.playVfx('vfx_explosion', dest.x, dest.y, 0.38);
-        else if (projKey === 'proj_holy') this.playVfx('vfx_holy', dest.x, dest.y, 0.24);
+        if (splashR > 0) this.playVfx('vfx_explosion', dest.x, dest.y, 0.34);
+        else if (projKey === 'proj_holy') this.playVfx('vfx_holy', dest.x, dest.y, 0.13);
 
         const canHarmUnit = (uSide: Side) => (attackerSide ? uSide !== attackerSide : false);
         const slots = this.deps.getSlots();
@@ -1934,7 +2030,11 @@ export class UnitSystem {
               canHarmUnit(u.side) &&
               Math.hypot(u.x - dest.x, u.y - dest.y) <= 45
           );
-          if (uHit) return this.applyHit(attackerSide, ownerId, attacker, uHit, dmg, isFireArrow);
+          if (uHit) {
+            if (isAimedFlash) this.playHitFlashVfx(uHit.x, uHit.y - 22);
+            else if (projKey === 'proj_bullet') this.playBulletSparkVfx(uHit.x, uHit.y - 20);
+            return this.applyHit(attackerSide, ownerId, attacker, uHit, dmg, isFireArrow);
+          }
 
           if (attackerSide && attacker !== 'TOWER') {
             const bHit = slots.find(
@@ -1943,7 +2043,11 @@ export class UnitSystem {
                 s.building.side !== attackerSide &&
                 Math.hypot(s.x - dest.x, s.y - dest.y) <= 64
             )?.building;
-            if (bHit) return this.applyHit(attackerSide, ownerId, attacker, bHit, dmg, false);
+            if (bHit) {
+              if (isAimedFlash) this.playHitFlashVfx(bHit.slot.x, bHit.slot.y - 20);
+              else if (projKey === 'proj_bullet') this.playBulletSparkVfx(bHit.slot.x, bHit.slot.y - 18);
+              return this.applyHit(attackerSide, ownerId, attacker, bHit, dmg, false);
+            }
 
             const stHit = structures.find(
               (st) =>
@@ -1952,7 +2056,11 @@ export class UnitSystem {
                 st.lane !== 'MAIN' &&
                 Math.hypot(st.x - dest.x, st.y - dest.y) <= 95
             );
-            if (stHit) return this.applyHit(attackerSide, ownerId, attacker, stHit, dmg, false);
+            if (stHit) {
+              if (isAimedFlash) this.playHitFlashVfx(stHit.x, stHit.y - 26);
+              else if (projKey === 'proj_bullet') this.playBulletSparkVfx(stHit.x, stHit.y - 22);
+              return this.applyHit(attackerSide, ownerId, attacker, stHit, dmg, false);
+            }
           }
         }
 
@@ -2117,6 +2225,229 @@ export class UnitSystem {
       .setDepth(1300);
     fx.play(animKey);
     fx.once('animationcomplete', () => fx.destroy());
+  }
+
+  private playHitFlashVfx(x: number, y: number) {
+    const container = this.deps.scene.add.container(x, y).setDepth(1350);
+    const glow = this.deps.scene.add
+      .circle(0, 0, 14, 0xfffbeb, 0.78)
+      .setStrokeStyle(1.5, 0xfde047, 0.9);
+    const flareH = this.deps.scene.add.rectangle(0, 0, 28, 3, 0xffffff, 0.9);
+    const flareV = this.deps.scene.add.rectangle(0, 0, 3, 28, 0xffffff, 0.9);
+    container.add([glow, flareH, flareV]);
+    container.setScale(0.6);
+
+    this.deps.scene.tweens.add({
+      targets: container,
+      scaleX: 1.25,
+      scaleY: 1.25,
+      alpha: 0,
+      duration: 160,
+      ease: 'Quad.easeOut',
+      onComplete: () => container.destroy(),
+    });
+  }
+
+  private playBulletSparkVfx(x: number, y: number) {
+    const spark = this.deps.scene.add
+      .circle(x, y, 5, 0xfef08a, 0.85)
+      .setDepth(1320);
+    this.deps.scene.tweens.add({
+      targets: spark,
+      scaleX: 1.5,
+      scaleY: 1.5,
+      alpha: 0,
+      duration: 95,
+      ease: 'Quad.easeOut',
+      onComplete: () => spark.destroy(),
+    });
+  }
+
+  private playMuzzleFlashVfx(x: number, y: number, dirSign: number, isAimed: boolean) {
+    const c = this.deps.scene.add.container(x, y).setDepth(1250);
+    const core = this.deps.scene.add.circle(0, 0, isAimed ? 7 : 4.5, 0xffffff, 0.9);
+    const cone = this.deps.scene.add.triangle(
+      dirSign * (isAimed ? 9 : 6),
+      0,
+      0,
+      isAimed ? -4 : -2.5,
+      0,
+      isAimed ? 4 : 2.5,
+      dirSign * (isAimed ? 15 : 10),
+      0,
+      0xfde047,
+      0.85
+    );
+    c.add([cone, core]);
+    this.deps.scene.tweens.add({
+      targets: c,
+      scaleX: 1.3,
+      scaleY: 0.7,
+      alpha: 0,
+      duration: isAimed ? 120 : 85,
+      onComplete: () => c.destroy(),
+    });
+  }
+
+  private playScopeGlintVfx(x: number, y: number) {
+    const c = this.deps.scene.add.container(x, y).setDepth(1260).setScale(0.5);
+    const h = this.deps.scene.add.rectangle(0, 0, 14, 2, 0xfef08a, 0.9);
+    const v = this.deps.scene.add.rectangle(0, 0, 2, 14, 0xfef08a, 0.9);
+    c.add([h, v]);
+    this.deps.scene.tweens.add({
+      targets: c,
+      scaleX: 1.2,
+      scaleY: 1.2,
+      angle: 45,
+      alpha: 0,
+      duration: 240,
+      onComplete: () => c.destroy(),
+    });
+  }
+
+  private playDashDustVfx(x: number, y: number, isLv2: boolean) {
+    const puff = this.deps.scene.add
+      .circle(x, y, isLv2 ? 11 : 9, isLv2 ? 0xfef08a : 0xe2e8f0, 0.4)
+      .setDepth(y - 5);
+    this.deps.scene.tweens.add({
+      targets: puff,
+      scaleX: 1.4,
+      scaleY: 0.8,
+      alpha: 0,
+      duration: 190,
+      onComplete: () => puff.destroy(),
+    });
+  }
+
+  private playChargeImpactVfx(
+    x: number,
+    y: number,
+    dirX: number,
+    dirY: number,
+    isLv2: boolean
+  ) {
+    const color = isLv2 ? 0xfacc15 : 0xbae6fd;
+    const ring = this.deps.scene.add
+      .circle(x, y, isLv2 ? 22 : 18, color, 0.25)
+      .setStrokeStyle(2.5, 0xffffff, 0.9)
+      .setDepth(1320);
+    this.deps.scene.tweens.add({
+      targets: ring,
+      scaleX: 1.9,
+      scaleY: 1.35,
+      alpha: 0,
+      duration: 220,
+      ease: 'Quad.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+
+    const angle = Math.atan2(dirY, dirX);
+    const slash = this.deps.scene.add
+      .arc(x, y, isLv2 ? 28 : 22, -55, 55, false, color, 0)
+      .setStrokeStyle(4, isLv2 ? 0xfef08a : 0xe0f2fe, 0.95)
+      .setRotation(angle)
+      .setDepth(1325);
+    this.deps.scene.tweens.add({
+      targets: slash,
+      scaleX: 1.35,
+      scaleY: 1.35,
+      alpha: 0,
+      duration: 180,
+      onComplete: () => slash.destroy(),
+    });
+  }
+
+  private playGroundSlamVfx(x: number, y: number, radius: number, isLv2: boolean) {
+    const strokeColor = isLv2 ? 0xfbbf24 : 0xf59e0b;
+    const wave = this.deps.scene.add
+      .circle(x, y, radius * 0.45, strokeColor, 0.22)
+      .setStrokeStyle(3, isLv2 ? 0xfef08a : 0xfcd34d, 0.95)
+      .setDepth(1310);
+    this.deps.scene.tweens.add({
+      targets: wave,
+      scaleX: 2.1,
+      scaleY: 1.45,
+      alpha: 0,
+      duration: 280,
+      ease: 'Cubic.easeOut',
+      onComplete: () => wave.destroy(),
+    });
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + 0.3;
+      const dx = Math.cos(ang) * radius * 0.55;
+      const dy = Math.sin(ang) * radius * 0.35;
+      const dust = this.deps.scene.add
+        .circle(x + dx * 0.25, y + dy * 0.25, isLv2 ? 7 : 5.5, 0xd6d3d1, 0.7)
+        .setDepth(1305);
+      this.deps.scene.tweens.add({
+        targets: dust,
+        x: x + dx,
+        y: y + dy - 6,
+        scaleX: 1.3,
+        scaleY: 1.3,
+        alpha: 0,
+        duration: 260,
+        ease: 'Quad.easeOut',
+        onComplete: () => dust.destroy(),
+      });
+    }
+  }
+
+  private playArcaneSealBurstVfx(x: number, y: number, radius: number, isLv2: boolean) {
+    const color = isLv2 ? 0xc084fc : 0xa855f7;
+    const pulse = this.deps.scene.add
+      .circle(x, y, radius * 0.35, color, 0.28)
+      .setStrokeStyle(2.5, 0xf5d0fe, 0.95)
+      .setDepth(1315);
+    this.deps.scene.tweens.add({
+      targets: pulse,
+      scaleX: 2.6,
+      scaleY: 2.6,
+      alpha: 0,
+      duration: 320,
+      ease: 'Quad.easeOut',
+      onComplete: () => pulse.destroy(),
+    });
+  }
+
+  private playSmokePuffVfx(x: number, y: number) {
+    for (let i = 0; i < 4; i++) {
+      const ox = Phaser.Math.Between(-10, 10);
+      const oy = Phaser.Math.Between(-8, 8);
+      const puff = this.deps.scene.add
+        .circle(x + ox, y + oy, Phaser.Math.Between(7, 11), 0xcbd5e1, 0.55)
+        .setDepth(1310);
+      this.deps.scene.tweens.add({
+        targets: puff,
+        x: puff.x + ox * 0.9,
+        y: puff.y - 10,
+        scaleX: 1.5,
+        scaleY: 1.5,
+        alpha: 0,
+        duration: 260,
+        ease: 'Quad.easeOut',
+        onComplete: () => puff.destroy(),
+      });
+    }
+  }
+
+  private playAmbushSlashVfx(x: number, y: number, dirSign: number, isMaster: boolean) {
+    const color = isMaster ? 0xf43f5e : 0xe2e8f0;
+    const arc = this.deps.scene.add
+      .arc(x, y, isMaster ? 28 : 22, -65, 65, false, color, 0)
+      .setStrokeStyle(isMaster ? 4.5 : 3.5, isMaster ? 0xfb7185 : 0xffffff, 0.95)
+      .setRotation(dirSign > 0 ? -0.25 : Math.PI + 0.25)
+      .setDepth(1340);
+    this.deps.scene.tweens.add({
+      targets: arc,
+      scaleX: 1.3,
+      scaleY: 1.3,
+      alpha: 0,
+      duration: 180,
+      ease: 'Quad.easeOut',
+      onComplete: () => arc.destroy(),
+    });
   }
 
   private findEnemyCluster(caster: Unit, radius: number): Unit | null {

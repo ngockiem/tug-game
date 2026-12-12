@@ -129,12 +129,22 @@ if __name__ == "__main__":
         "hero_spearman",
     ]
     for entry in sorted(os.listdir(human_raw_dir)):
-        if entry not in human_units and os.path.exists(os.path.join(human_raw_dir, entry, "actions.png")):
+        if entry == "buildings":
+            continue
+        if entry not in human_units and (
+            os.path.exists(os.path.join(human_raw_dir, entry, "actions.png"))
+            or os.path.exists(os.path.join(human_raw_dir, entry, "action.png"))
+        ):
             human_units.append(entry)
 
     for unit in human_units:
+        actions_path = os.path.join(human_raw_dir, unit, "actions.png")
+        if not os.path.exists(actions_path):
+            alt_path = os.path.join(human_raw_dir, unit, "action.png")
+            if os.path.exists(alt_path):
+                actions_path = alt_path
         slice_grid_3x4(
-            os.path.join(human_raw_dir, unit, "actions.png"),
+            actions_path,
             os.path.abspath(os.path.join(BASE, "..", "public", "assets", "factions", "human", "units", unit)),
             unit_frames,
         )

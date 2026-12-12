@@ -54,7 +54,12 @@ export interface UnitStats {
   armorType: ArmorType;
   scale: number;
   hpBarOffsetY: number;
-  projectile?: 'proj_arrow' | 'proj_magic_arrow' | 'proj_holy' | 'proj_cannonball';
+  projectile?:
+    | 'proj_arrow'
+    | 'proj_magic_arrow'
+    | 'proj_holy'
+    | 'proj_cannonball'
+    | 'proj_bullet';
   arcHeight?: number;
   projectileDuration?: number;
   splashRadius?: number;
@@ -172,8 +177,8 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     bounty: 14,
     armor: 2,
     armorType: 'HEAVY',
-    scale: 0.18,
-    hpBarOffsetY: 52,
+    scale: 0.24,
+    hpBarOffsetY: 54,
   },
   knight: {
     name: 'Kiếm Sĩ',
@@ -186,8 +191,8 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     bounty: 24,
     armor: 6,
     armorType: 'HEAVY',
-    scale: 0.26,
-    hpBarOffsetY: 62,
+    scale: 0.29,
+    hpBarOffsetY: 64,
     splashRadius: 68,
     splashRatio: 0.4,
   },
@@ -215,15 +220,15 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     speed: 72,
     damage: 38,
     range: 275,
-    cooldown: 1.45,
+    cooldown: 1.33,
     bounty: 24,
     armor: 1,
     armorType: 'LIGHT',
     scale: 0.24,
     hpBarOffsetY: 54,
-    projectile: 'proj_magic_arrow',
-    arcHeight: 12,
-    projectileDuration: 260,
+    projectile: 'proj_bullet',
+    arcHeight: 2,
+    projectileDuration: 180,
   },
   priest: {
     name: 'Pháp Sư',
@@ -270,8 +275,8 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     bounty: 28,
     armor: 5,
     armorType: 'HEAVY',
-    scale: 0.27,
-    hpBarOffsetY: 64,
+    scale: 0.31,
+    hpBarOffsetY: 70,
   },
   vanguard_cavalry: {
     name: 'Kỵ Binh Tiên Phong',
@@ -284,8 +289,8 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     bounty: 42,
     armor: 8,
     armorType: 'HEAVY',
-    scale: 0.29,
-    hpBarOffsetY: 68,
+    scale: 0.33,
+    hpBarOffsetY: 74,
   },
   brawler: {
     name: 'Lực Sĩ Đấu Trường',
@@ -345,8 +350,8 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     bounty: 22,
     armor: 0,
     armorType: 'UNARMORED',
-    scale: 0.23,
-    hpBarOffsetY: 52,
+    scale: 0.215,
+    hpBarOffsetY: 51,
   },
   master_assassin: {
     name: 'Siêu Sát Thủ',
