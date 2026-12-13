@@ -98,8 +98,7 @@ export class BuildingSystem {
       s.rect.setFillStyle(0xffffff, 0.08).setStrokeStyle(1.5, 0x90cdf4, 0.55);
       return;
     }
-    const playerCanBuyExpansion =
-      s.isExpansion && !s.purchased && this.deps.commanders.PLAYER.castleTier >= 3 && sideTier >= 3;
+    const playerCanBuyExpansion = s.isExpansion && !s.purchased && sideTier >= 3;
     if (playerCanBuyExpansion) {
       s.rect.setFillStyle(0x744210, 0.28).setStrokeStyle(1.5, 0xfacc15, 0.75);
     } else {
@@ -141,7 +140,7 @@ export class BuildingSystem {
   public purchaseExtraSlot(slot: BuildSlot, ownerId: CommanderId): boolean {
     const cmd = this.deps.commanders[ownerId];
     if (!slot.isExpansion || slot.purchased || slot.side !== cmd.side) return false;
-    if (cmd.castleTier < 3 || cmd.gold < EXTRA_SLOT_COST) return false;
+    if (this.deps.getSideCastleTier(cmd.side) < 3 || cmd.gold < EXTRA_SLOT_COST) return false;
 
     cmd.gold -= EXTRA_SLOT_COST;
     slot.purchased = true;
@@ -333,7 +332,6 @@ export class BuildingSystem {
     if (cmd.castleTier >= 3 || cmd.gold < cost) return false;
     cmd.gold -= cost;
     cmd.castleTier++;
-    this.applyCastleTierBonus(cmd.side);
     this.deps.onSyncHud();
     return true;
   }

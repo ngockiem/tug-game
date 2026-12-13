@@ -405,16 +405,20 @@ export class MapObjectiveSystem {
 
       for (const u of units) {
         if (u.state === 'DEAD' || u.isBeingThrown) continue;
-        if (Math.hypot(u.x - st.x, u.y - st.y) <= st.captureRadius) {
-          if (u.side === st.alliedSide) defenderCount++;
-          else attackerCount++;
+        const distToCastle = Math.hypot(u.x - st.x, u.y - st.y);
+        if (u.side === st.alliedSide) {
+          if (distToCastle <= st.captureRadius + 75) {
+            defenderCount++;
+          }
+        } else if (distToCastle <= st.captureRadius) {
+          attackerCount++;
         }
       }
 
       const isCapturing = attackerCount > defenderCount;
       if (isCapturing) {
         const net = attackerCount - defenderCount;
-        const rate = Math.min(28, 7 + net * 3.5);
+        const rate = Math.min(14, 3.5 + net * 1.75);
         st.captureProgress = Math.min(100, st.captureProgress + rate * dt);
       }
       // Giữ nguyên tiến độ chiếm được, không reset khi lính rút lui hoặc bị đẩy lùi
@@ -429,6 +433,10 @@ export class MapObjectiveSystem {
           st.captureText
             .setText(`⚔️ Đang chiếm: ${pct}%`)
             .setColor(st.alliedSide === 'LEFT' ? '#fca5a5' : '#60a5fa');
+        } else if (attackerCount > 0 && defenderCount >= attackerCount) {
+          st.captureText
+            .setText(`🛡️ Bị chặn (${attackerCount} vs ${defenderCount}) • ${pct}%`)
+            .setColor('#fde047');
         } else if (st.captureProgress > 0) {
           st.captureText.setText(`🔒 Giữ mốc: ${pct}%`).setColor('#fde047');
         } else {

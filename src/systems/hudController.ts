@@ -18,6 +18,8 @@ import { EXTRA_SLOT_COST } from './buildingSystem';
 export interface HudCallbacks {
   getGold: () => number;
   getCastleTier: () => number;
+  getMapCastleTier: () => number;
+  getEnemyMaxTier?: () => number;
   hasFireArrows: () => boolean;
   hasBuildingType: (type: BuildingType) => boolean;
   getOwnerBuildingCount: (type: BuildingType) => number;
@@ -124,7 +126,12 @@ export class HudController {
     return el;
   }
 
-  updateWaveTimer(secondsRemaining: number, intervalSec = 20, matchElapsedSec = 0) {
+  updateWaveTimer(
+    secondsRemaining: number,
+    intervalSec = 20,
+    matchElapsedSec = 0,
+    mapCastleTier = 1
+  ) {
     const el = this.ensureWaveTimerElement();
     const clamped = Math.max(0, secondsRemaining);
     const mins = Math.floor(matchElapsedSec / 60);
@@ -133,6 +140,165 @@ export class HudController {
     el.textContent = `🕒 ${clock} • Đợt quân: ${clamped.toFixed(1)}s (${intervalSec}s)`;
     el.style.borderColor = clamped <= 3.0 ? '#f87171' : '#ecc94b';
     el.style.color = clamped <= 3.0 ? '#fca5a5' : '#fde047';
+
+    const castleBadge = document.getElementById('castle-tier-badge');
+    if (castleBadge) {
+      castleBadge.textContent =
+        mapCastleTier >= 3
+          ? '🏰 Nhà Chính Lv3 (Đã mở ô mở rộng)'
+          : mapCastleTier === 2
+            ? '🏰 Nhà Chính Lv2 (08:20 → Lv3)'
+            : '🏰 Nhà Chính Lv1 (06:00 → Lv2)';
+      castleBadge.style.color = mapCastleTier >= 3 ? '#fbbf24' : mapCastleTier === 2 ? '#60a5fa' : '#93c5fd';
+    }
+  }
+
+  private getBuildingIconSrc(type: BuildingType, upgraded = false): string {
+    const meta = BUILDING_META[type];
+    const key = upgraded && meta.upgradedSpriteKey ? meta.upgradedSpriteKey : meta.baseSpriteKey;
+    return `/assets/factions/human/buildings/${key.replace(/^building_/, '')}.png`;
+  }
+
+  private getUnitTypeForCard(type: BuildingType, upgraded: boolean): UnitType {
+    if (type === 'barracks') return upgraded ? 'knight' : 'footman';
+    if (type === 'archery') return upgraded ? 'rifleman' : 'archer';
+    if (type === 'sanctuary') return upgraded ? 'master_priest' : 'priest';
+    if (type === 'stables') return upgraded ? 'vanguard_cavalry' : 'cavalry';
+    if (type === 'arena') return upgraded ? 'champion_brawler' : 'brawler';
+    if (type === 'assassin_guild') return upgraded ? 'master_assassin' : 'assassin';
+    if (type === 'mythic_hall') return upgraded ? 'hero_spearman' : 'spearman';
+    return 'cannon';
+  }
+
+  private getShortBuildingTitle(type: BuildingType): string {
+    switch (type) {
+      case 'barracks':
+        return 'Trại Lính';
+      case 'archery':
+        return 'Cung Thủ';
+      case 'assassin_guild':
+        return 'Sát Thủ';
+      case 'sanctuary':
+        return 'Vinh Danh';
+      case 'stables':
+        return 'Kỵ Binh';
+      case 'arena':
+        return 'Lực Sĩ';
+      case 'workshop':
+        return 'Xưởng Pháo';
+      case 'mythic_hall':
+        return 'Huyền Thoại';
+    }
+  }
+
+  private createIconCard(opts: {
+    label: string;
+    costText: string;
+    costTone?: 'gold' | 'short' | 'muted' | 'refund';
+    imgSrc?: string;
+    miniImgSrc?: string;
+    svgHtml?: string;
+    cornerText?: string;
+    cornerClass?: string;
+    leftCornerText?: string;
+    extraClass?: string;
+    disabled?: boolean;
+    isStatic?: boolean;
+    tooltip?: string;
+    hoverInfo?: string;
+    infoEl?: HTMLElement;
+    defaultInfoText?: string;
+    onClick?: () => void;
+  }): HTMLElement {
+    const el = document.createElement(opts.isStatic ? 'div' : 'button');
+    el.className = ['icon-card', opts.extraClass ?? '', opts.isStatic ? 'is-static' : '']
+      .filter(Boolean)
+      .join(' ');
+    if (el instanceof HTMLButtonElement) {
+      el.type = 'button';
+      el.disabled = Boolean(opts.disabled);
+    }
+    if (opts.tooltip) {
+      el.title = opts.tooltip;
+    }
+
+    if (opts.leftCornerText) {
+      const lc = document.createElement('span');
+      lc.className = 'icon-card-corner is-inflated';
+      lc.textContent = opts.leftCornerText;
+      el.appendChild(lc);
+    }
+
+    if (opts.cornerText) {
+      const rc = document.createElement('span');
+      rc.className = `icon-card-corner ${opts.cornerClass ?? ''}`.trim();
+      rc.textContent = opts.cornerText;
+      el.appendChild(rc);
+    }
+
+    const media = document.createElement('div');
+    media.className = 'icon-card-media';
+    if (opts.imgSrc) {
+      const img = document.createElement('img');
+      img.className = 'icon-card-img';
+      img.src = opts.imgSrc;
+      img.alt = opts.label;
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        img.style.display = 'none';
+      };
+      media.appendChild(img);
+    } else if (opts.svgHtml) {
+      media.innerHTML = opts.svgHtml;
+    }
+
+    if (opts.miniImgSrc) {
+      const mini = document.createElement('img');
+      mini.className = 'icon-card-unit-mini';
+      mini.src = opts.miniImgSrc;
+      mini.alt = '';
+      mini.referrerPolicy = 'no-referrer';
+      mini.onerror = () => {
+        mini.style.display = 'none';
+      };
+      media.appendChild(mini);
+    }
+    el.appendChild(media);
+
+    const lbl = document.createElement('span');
+    lbl.className = 'icon-card-label';
+    lbl.textContent = opts.label;
+    el.appendChild(lbl);
+
+    const cost = document.createElement('span');
+    const toneClass =
+      opts.costTone === 'short'
+        ? 'is-short'
+        : opts.costTone === 'muted'
+          ? 'is-muted'
+          : opts.costTone === 'refund'
+            ? 'is-refund'
+            : '';
+    cost.className = `icon-card-cost ${toneClass}`.trim();
+    cost.textContent = opts.costText;
+    el.appendChild(cost);
+
+    if (!opts.isStatic && opts.onClick) {
+      el.onclick = opts.onClick;
+    }
+    if (opts.hoverInfo && opts.infoEl && opts.defaultInfoText !== undefined) {
+      const infoEl = opts.infoEl;
+      const defaultText = opts.defaultInfoText;
+      const hoverText = opts.hoverInfo;
+      el.addEventListener('mouseenter', () => {
+        infoEl.textContent = hoverText;
+      });
+      el.addEventListener('mouseleave', () => {
+        infoEl.textContent = defaultText;
+      });
+    }
+
+    return el;
   }
 
   private ensureNetworthElement(): HTMLElement {
@@ -151,7 +317,7 @@ export class HudController {
         'border-radius:8px',
         'padding:8px 12px',
         'color:#f8fafc',
-        'font-family:system-ui,sans-serif',
+        'font-family:"Be Vietnam Pro",system-ui,sans-serif',
         'font-size:12px',
         'box-shadow:0 6px 18px rgba(0,0,0,0.4)',
         'pointer-events:none',
@@ -198,60 +364,73 @@ export class HudController {
   refresh() {
     const gold = this.callbacks.getGold();
     const tier = this.callbacks.getCastleTier();
+    const mapCastleTier = this.callbacks.getMapCastleTier();
     document.getElementById('gold-text')!.textContent = String(gold);
     document.getElementById('tier-text')!.textContent = String(tier);
+    const botTierEl = document.getElementById('bot-tier-text');
+    if (botTierEl && this.callbacks.getEnemyMaxTier) {
+      botTierEl.textContent = String(this.callbacks.getEnemyMaxTier());
+    }
 
     const controlsEl = document.getElementById('controls')!;
     const infoEl = document.getElementById('selection-info')!;
     controlsEl.innerHTML = '';
 
-    if (tier < 3) {
-      const tierCost = tier === 1 ? 260 : 420;
-      const btnTier = document.createElement('button');
-      btnTier.className = 'btn-upgrade';
-      btnTier.textContent = `🏰 Nâng Nhà Chính Tier ${tier + 1} (${tierCost}g)`;
-      btnTier.disabled = gold < tierCost;
-      btnTier.onclick = () => this.callbacks.onUpgradeCastle();
-      controlsEl.appendChild(btnTier);
-    }
+    const mainDock = document.createElement('div');
+    mainDock.className = 'cmd-main';
+    const globalDock = document.createElement('div');
+    globalDock.className = 'cmd-global';
 
-    // Cung Lửa chỉ nâng được khi đã xây Nhà Vinh Danh (sanctuary) của bản thân
-    if (!this.callbacks.hasFireArrows() && this.callbacks.hasBuildingType('sanctuary')) {
-      const btnFire = document.createElement('button');
-      btnFire.className = 'btn-upgrade';
-      btnFire.textContent = '🔥 Cung Lửa (170g)';
-      btnFire.disabled = gold < 170;
-      btnFire.onclick = () => this.callbacks.onResearchFireArrows();
-      controlsEl.appendChild(btnFire);
-    }
+    controlsEl.appendChild(mainDock);
 
     const sel = this.callbacks.getSelectedInfo();
-    if (!sel) {
-      infoEl.textContent =
-        'Kéo chuột trái hoặc W/A/X/D di chuyển • Toàn bộ nhà xuất quân đồng loạt mỗi 20s • Đủ 2 nhà cùng loại sẽ tự nâng cấp.';
-      return;
-    }
+    let defaultInfo =
+      'Chọn một ô đất ở cụm trên hoặc dưới để xây nhà · Hoặc bấm vào nhà đã xây để nâng cấp / đổi đường.';
 
-    if (!sel.unlocked && !sel.building) {
+    if (!sel) {
+      const note = document.createElement('div');
+      note.className = 'cmd-empty-note';
+      note.textContent =
+        'Hãy bấm vào ô đất trống hoặc nhà quân của bạn trên bản đồ để mở bảng xây dựng & nâng cấp.';
+      mainDock.appendChild(note);
+    } else if (!sel.unlocked && !sel.building) {
       if (sel.isExpansion && !sel.purchased) {
-        if (tier >= 3) {
-          const btnBuySlot = document.createElement('button');
-          btnBuySlot.className = 'btn-upgrade';
-          btnBuySlot.textContent = `➕ Mua thêm ô xây nhà (${EXTRA_SLOT_COST}g)`;
-          btnBuySlot.disabled = gold < EXTRA_SLOT_COST;
-          btnBuySlot.onclick = () => this.callbacks.onBuyExtraSlot();
-          controlsEl.appendChild(btnBuySlot);
-          infoEl.textContent = `Ô mở rộng #${sel.slotId + 1} (${sel.zone === 'TOP_CORNER' ? 'Góc Trên' : 'Góc Dưới'}) • Đã đạt Tier 3: Có thể mua ô này với giá ${EXTRA_SLOT_COST}g.`;
+        if (mapCastleTier >= 3) {
+          defaultInfo = `Ô mở rộng #${sel.slotId + 1} (${sel.zone === 'TOP_CORNER' ? 'Góc Trên' : 'Góc Dưới'}) · Nhà Chính đã đạt Lv3 (08:20): có thể mua thêm ô.`;
+          mainDock.appendChild(
+            this.createIconCard({
+              label: 'Mở Ô Xây',
+              costText: `${EXTRA_SLOT_COST}g`,
+              costTone: gold >= EXTRA_SLOT_COST ? 'gold' : 'short',
+              extraClass: 'wide is-upgrade',
+              disabled: gold < EXTRA_SLOT_COST,
+              svgHtml:
+                '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="3 2"/><path d="M12 8v8M8 12h8"/></svg>',
+              hoverInfo: `Mở khóa ô đất #${sel.slotId + 1} để xây thêm công trình (${EXTRA_SLOT_COST}g)`,
+              infoEl,
+              defaultInfoText: defaultInfo,
+              onClick: () => this.callbacks.onBuyExtraSlot(),
+            })
+          );
         } else {
-          infoEl.textContent = `Ô mở rộng #${sel.slotId + 1} đang khóa • Nâng cấp Nhà Chính lên Tier 3 để mở khóa mua ô (${EXTRA_SLOT_COST}g/ô).`;
+          defaultInfo = `Ô mở rộng #${sel.slotId + 1} đang khóa · Tự mở khóa quyền mua (${EXTRA_SLOT_COST}g) khi Nhà Chính đạt Lv3 lúc 08:20.`;
+          const note = document.createElement('div');
+          note.className = 'cmd-empty-note';
+          note.textContent = defaultInfo;
+          mainDock.appendChild(note);
         }
       } else {
-        infoEl.textContent = `Ô #${sel.slotId + 1} đang khóa • Nâng cấp Nhà Chính để mở thêm ô xây nhà.`;
+        defaultInfo =
+          mapCastleTier === 1
+            ? `Ô #${sel.slotId + 1} đang khóa · Tự động mở thêm ô khi trận đấu đạt 06:00 (Lv2) và 08:20 (Lv3).`
+            : `Ô #${sel.slotId + 1} đang khóa · Tự động mở toàn bộ ô tiêu chuẩn khi trận đấu đạt 08:20 (Lv3).`;
+        const note = document.createElement('div');
+        note.className = 'cmd-empty-note';
+        note.textContent = defaultInfo;
+        mainDock.appendChild(note);
       }
-      return;
-    }
-
-    if (!sel.building) {
+    } else if (!sel.building) {
+      defaultInfo = `Ô #${sel.slotId + 1} (${sel.zone === 'TOP_CORNER' ? 'Góc Trên' : 'Góc Dưới'}) · Chọn biểu tượng nhà để xây (đã có Lv1 cùng loại sẽ tự ghép lên ★Lv2).`;
       BUILDABLE_BUILDING_TYPES.forEach((t) => {
         const meta = BUILDING_META[t];
         const tierOk = tier >= meta.requiredCastleTier;
@@ -259,61 +438,181 @@ export class HudController {
         const hasLv1 = this.callbacks.hasOwnerLv1Building(t);
         const price = getEffectiveBuildingCost(meta.cost, ownerCount);
         const surchargePct = Math.round((Math.pow(1.2, ownerCount) - 1) * 100);
-        const surchargeTag = ownerCount >= 1 ? ` (+${surchargePct}%)` : '';
-        const mergeTag = hasLv1 ? ' → ★Lv2' : ' [Lv1]';
+        const unitType = this.getUnitTypeForCard(t, hasLv1);
+        const unitStats = UNIT_STATS[unitType];
 
-        const btn = document.createElement('button');
-        btn.className = 'btn-primary';
-        btn.textContent = tierOk
-          ? `${meta.label} (${price}g${surchargeTag})${mergeTag}`
-          : `🔒 ${meta.label} (Tier ${meta.requiredCastleTier})`;
-        btn.disabled = !tierOk || gold < price;
-        btn.onclick = () => this.callbacks.onBuild(t);
-        controlsEl.appendChild(btn);
+        const hoverText = tierOk
+          ? `${meta.label} · Quân: ${unitStats.name} (${hasLv1 ? 'Ghép ★Lv2' : 'Lv1'}) · HP ${unitStats.hp} · DMG ${unitStats.damage} · Giá ${price}g${surchargePct > 0 ? ` (+${surchargePct}%)` : ''}`
+          : `${meta.label} · Cần Cấp Quân ${meta.requiredCastleTier} để mở khóa (Xuất quân: ${unitStats.name})`;
+
+        mainDock.appendChild(
+          this.createIconCard({
+            label: this.getShortBuildingTitle(t),
+            costText: tierOk ? `${price}g` : `Cấp ${meta.requiredCastleTier}`,
+            costTone: !tierOk ? 'muted' : gold >= price ? 'gold' : 'short',
+            imgSrc: this.getBuildingIconSrc(t, hasLv1),
+            miniImgSrc: `/assets/factions/human/units/${unitStats.animKey}/walk_0.png`,
+            cornerText: !tierOk ? `T${meta.requiredCastleTier}` : hasLv1 ? '★Lv2' : undefined,
+            cornerClass: !tierOk ? 'is-lock' : undefined,
+            leftCornerText: tierOk && surchargePct > 0 ? `+${surchargePct}%` : undefined,
+            extraClass: !tierOk ? 'is-locked' : hasLv1 ? 'is-upgrade' : '',
+            disabled: !tierOk || gold < price,
+            tooltip: hoverText,
+            hoverInfo: hoverText,
+            infoEl,
+            defaultInfoText: defaultInfo,
+            onClick: () => this.callbacks.onBuild(t),
+          })
+        );
       });
-      infoEl.textContent = `Ô #${sel.slotId + 1} (${sel.zone === 'TOP_CORNER' ? 'Góc Trên' : 'Góc Dưới'}) • Nhà Chính Tier ${tier} • Có sẵn nhà Lv1 cùng loại sẽ ghép lên ★Lv2`;
-      return;
-    }
-
-    const b = sel.building;
-
-    const btnLane = document.createElement('button');
-    btnLane.textContent = `🔄 ${b.lane === 'TOP' ? 'Đường Trên ▲' : 'Đường Dưới ▼'}`;
-    btnLane.onclick = () => this.callbacks.onToggleLane();
-    controlsEl.appendChild(btnLane);
-
-    if (b.upgraded) {
-      const pairBadge = document.createElement('span');
-      pairBadge.style.cssText =
-        'padding:6px 10px;border-radius:5px;background:#744210;border:1px solid #ecc94b;color:#fef08a;font-size:12px;font-weight:700;';
-      pairBadge.textContent = '★ Nhà Cấp 2 (Đã nâng cấp)';
-      controlsEl.appendChild(pairBadge);
-    } else if (b.canUpgradeInPlace) {
-      const meta = BUILDING_META[b.type];
-      const ownerCount = this.callbacks.getOwnerBuildingCount(b.type);
-      const surchargePct = Math.round((Math.pow(1.2, ownerCount) - 1) * 100);
-      const surchargeTag = ownerCount >= 1 ? ` (+${surchargePct}%)` : '';
-      const btnUp = document.createElement('button');
-      btnUp.className = 'btn-upgrade';
-      btnUp.textContent = `⬆️ ${meta.upgradeLabel ?? 'Nâng cấp ★Lv2'} (${b.inPlaceUpgradeCost}g${surchargeTag})`;
-      btnUp.disabled = gold < b.inPlaceUpgradeCost;
-      btnUp.onclick = () => this.callbacks.onUpgradeBuilding();
-      controlsEl.appendChild(btnUp);
     } else {
-      const baseBadge = document.createElement('span');
-      baseBadge.style.cssText =
-        'padding:6px 10px;border-radius:5px;background:#2d3748;border:1px solid #4a5568;color:#cbd5e0;font-size:12px;font-weight:600;';
-      baseBadge.textContent = '🏠 Nhà tiêu chuẩn';
-      controlsEl.appendChild(baseBadge);
+      const b = sel.building;
+      const meta = BUILDING_META[b.type];
+      const unitStats = UNIT_STATS[b.unitType];
+      const lv2UnitType = this.getUnitTypeForCard(b.type, true);
+      const lv2UnitStats = UNIT_STATS[lv2UnitType];
+      const hpPct = Math.max(0, Math.min(100, (b.hp / Math.max(1, b.maxHp)) * 100));
+
+      defaultInfo = `${meta.label} (${b.upgraded ? '★ Cấp 2' : 'Cấp 1'}) · Xuất quân: ${unitStats.name} · ${b.lane === 'TOP' ? 'Đường Trên' : 'Đường Dưới'}`;
+
+      // Khối thông tin nhận diện nhà đang chọn
+      const crest = document.createElement('div');
+      crest.className = 'cmd-crest';
+      crest.innerHTML = `
+        <img class="cmd-crest-img" src="${this.getBuildingIconSrc(b.type, b.upgraded)}" alt="${meta.label}" referrerpolicy="no-referrer" />
+        <div class="cmd-crest-meta">
+          <div class="cmd-crest-title">${meta.label} ${b.upgraded ? '★' : ''}</div>
+          <div class="cmd-crest-sub">${unitStats.name} · ${b.upgraded ? 'Lv2' : 'Lv1'}</div>
+          <div class="cmd-crest-sub">HP ${Math.ceil(b.hp)}/${b.maxHp}</div>
+          <div class="cmd-hp-track"><div class="cmd-hp-fill" style="width:${hpPct}%"></div></div>
+        </div>
+      `;
+      mainDock.appendChild(crest);
+
+      // Nút nâng cấp trực tiếp bằng icon nhà Lv2 + icon quân Lv2
+      if (b.upgraded) {
+        mainDock.appendChild(
+          this.createIconCard({
+            label: 'Đã Tối Đa',
+            costText: '★ Cấp 2',
+            costTone: 'gold',
+            imgSrc: this.getBuildingIconSrc(b.type, true),
+            miniImgSrc: `/assets/factions/human/units/${unitStats.animKey}/walk_0.png`,
+            cornerText: 'MAX',
+            extraClass: 'wide',
+            isStatic: true,
+          })
+        );
+      } else if (b.canUpgradeInPlace) {
+        const ownerCount = this.callbacks.getOwnerBuildingCount(b.type);
+        const surchargePct = Math.round((Math.pow(1.2, ownerCount) - 1) * 100);
+        const hoverUp = `${meta.upgradeLabel ?? 'Nâng cấp ★Lv2'} · Quân mới: ${lv2UnitStats.name} (HP ${lv2UnitStats.hp}, DMG ${lv2UnitStats.damage}) · Giá ${b.inPlaceUpgradeCost}g${surchargePct > 0 ? ` (+${surchargePct}%)` : ''}`;
+
+        mainDock.appendChild(
+          this.createIconCard({
+            label: 'Nâng ★Lv2',
+            costText: `${b.inPlaceUpgradeCost}g`,
+            costTone: gold >= b.inPlaceUpgradeCost ? 'gold' : 'short',
+            imgSrc: this.getBuildingIconSrc(b.type, true),
+            miniImgSrc: `/assets/factions/human/units/${lv2UnitStats.animKey}/walk_0.png`,
+            cornerText: '▲ Lv2',
+            leftCornerText: surchargePct > 0 ? `+${surchargePct}%` : undefined,
+            extraClass: 'wide is-upgrade',
+            disabled: gold < b.inPlaceUpgradeCost,
+            tooltip: hoverUp,
+            hoverInfo: hoverUp,
+            infoEl,
+            defaultInfoText: defaultInfo,
+            onClick: () => this.callbacks.onUpgradeBuilding(),
+          })
+        );
+      }
+
+      // Nút đổi đường (Đường Trên / Đường Dưới)
+      const isTop = b.lane === 'TOP';
+      mainDock.appendChild(
+        this.createIconCard({
+          label: isTop ? 'Đường Trên' : 'Đường Dưới',
+          costText: 'Đổi cánh',
+          costTone: 'muted',
+          extraClass: 'wide is-lane',
+          svgHtml: isTop
+            ? '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>'
+            : '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>',
+          hoverInfo: `Đang xuất quân sang ${isTop ? 'Đường Trên' : 'Đường Dưới'} · Bấm để đổi sang ${isTop ? 'Đường Dưới' : 'Đường Trên'}`,
+          infoEl,
+          defaultInfoText: defaultInfo,
+          onClick: () => this.callbacks.onToggleLane(),
+        })
+      );
+
+      // Nút bán nhà hoàn 50% vàng
+      const refund = Math.floor(b.totalCost * 0.5);
+      mainDock.appendChild(
+        this.createIconCard({
+          label: 'Bán Nhà',
+          costText: `+${refund}g`,
+          costTone: 'refund',
+          extraClass: 'is-danger',
+          svgHtml:
+            '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5a2.5 2.5 0 0 0-5 0c0 1.5 2.5 2 2.5 2s2.5.5 2.5 2a2.5 2.5 0 0 1-5 0"/><path d="M12 6.5v11"/></svg>',
+          hoverInfo: `Phá hủy ${meta.label} và thu hồi ${refund} vàng (50% giá trị)`,
+          infoEl,
+          defaultInfoText: defaultInfo,
+          onClick: () => this.callbacks.onSellBuilding(),
+        })
+      );
     }
 
-    const btnSell = document.createElement('button');
-    btnSell.className = 'btn-danger';
-    btnSell.textContent = `💰 Bán (+${Math.floor(b.totalCost * 0.5)}g)`;
-    btnSell.onclick = () => this.callbacks.onSellBuilding();
-    controlsEl.appendChild(btnSell);
+    // Cụm nâng cấp toàn cục bên phải (Cấp Quân cá nhân & Cung Lửa)
+    if (tier < 3) {
+      const nextTier = tier + 1;
+      const tierCost = tier === 1 ? 260 : 420;
+      const tierImg = `/assets/factions/human/units/${nextTier === 2 ? 'knight' : 'hero_spearman'}/walk_0.png`;
+      const tierHover = `Nâng Cấp Quân cá nhân lên Lv${nextTier} (${tierCost}g) · Tự mở khóa lính & nhà cấp ${nextTier} cho riêng bạn (không ảnh hưởng Nhà Chính hay ô đất)`;
 
-    infoEl.textContent = `${UNIT_STATS[b.unitType].name}${b.upgraded ? ' ★ (Lv2)' : ' (Lv1)'} • HP ${Math.ceil(b.hp)}/${b.maxHp} • ${b.canUpgradeInPlace ? 'Bấm Nâng cấp trực tiếp hoặc xây thêm để lên ★Lv2' : 'Xuất quân đồng loạt mỗi đợt'}`;
+      globalDock.appendChild(
+        this.createIconCard({
+          label: `Cấp Quân ${nextTier}`,
+          costText: `${tierCost}g`,
+          costTone: gold >= tierCost ? 'gold' : 'short',
+          imgSrc: tierImg,
+          cornerText: `Lv${nextTier}`,
+          extraClass: 'wide is-upgrade',
+          disabled: gold < tierCost,
+          tooltip: tierHover,
+          hoverInfo: tierHover,
+          infoEl,
+          defaultInfoText: defaultInfo,
+          onClick: () => this.callbacks.onUpgradeCastle(),
+        })
+      );
+    }
+
+    if (!this.callbacks.hasFireArrows() && this.callbacks.hasBuildingType('sanctuary')) {
+      const fireHover = 'Nghiên cứu Cung Lửa (170g) · Cung Thủ gây +10% sát thương và đốt cháy mặt đất';
+      globalDock.appendChild(
+        this.createIconCard({
+          label: 'Cung Lửa',
+          costText: '170g',
+          costTone: gold >= 170 ? 'gold' : 'short',
+          imgSrc: '/assets/effects/proj_magic_arrow.png',
+          extraClass: 'is-upgrade',
+          disabled: gold < 170,
+          tooltip: fireHover,
+          hoverInfo: fireHover,
+          infoEl,
+          defaultInfoText: defaultInfo,
+          onClick: () => this.callbacks.onResearchFireArrows(),
+        })
+      );
+    }
+
+    if (globalDock.childElementCount > 0) {
+      controlsEl.appendChild(globalDock);
+    }
+
+    infoEl.textContent = defaultInfo;
   }
 
   drawMinimap(snap: MinimapSnapshot) {

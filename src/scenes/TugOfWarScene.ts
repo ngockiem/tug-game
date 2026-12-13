@@ -45,6 +45,7 @@ export class TugOfWarScene extends Phaser.Scene {
   private gameOver = false;
   private matchElapsedSec = 0;
   private waveTimer = WAVE_INTERVAL_SEC;
+  private mapCastleTier = 1;
 
   private buildingSystem!: BuildingSystem;
   private unitSystem!: UnitSystem;
@@ -116,9 +117,8 @@ export class TugOfWarScene extends Phaser.Scene {
     };
   }
 
-  private getSideCastleTier(side: Side): number {
-    const list = Object.values(this.commanders).filter((c) => c.side === side);
-    return Math.max(1, ...list.map((c) => c.castleTier));
+  private getSideCastleTier(_side: Side): number {
+    return this.mapCastleTier;
   }
 
   private computeNetworthEntries(): NetworthEntry[] {
@@ -208,6 +208,7 @@ export class TugOfWarScene extends Phaser.Scene {
     this.gameOver = false;
     this.matchElapsedSec = 0;
     this.waveTimer = WAVE_INTERVAL_SEC;
+    this.mapCastleTier = 1;
     this.initCommanders();
     this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     this.cameras.main.scrollY = (WORLD_HEIGHT - VIEW_HEIGHT) / 2;
@@ -274,6 +275,9 @@ export class TugOfWarScene extends Phaser.Scene {
       {
         getGold: () => this.commanders.PLAYER.gold,
         getCastleTier: () => this.commanders.PLAYER.castleTier,
+        getMapCastleTier: () => this.mapCastleTier,
+        getEnemyMaxTier: () =>
+          Math.max(this.commanders.ENEMY_BOT_1.castleTier, this.commanders.ENEMY_BOT_2.castleTier),
         hasFireArrows: () => this.commanders.PLAYER.hasFireArrows,
         hasBuildingType: (type) => this.buildingSystem.hasOwnerBuildingType('PLAYER', type),
         getOwnerBuildingCount: (type) => this.buildingSystem.getOwnerBuildingCount('PLAYER', type),
@@ -332,7 +336,12 @@ export class TugOfWarScene extends Phaser.Scene {
       }
     );
     this.syncHud();
-    this.hud.updateWaveTimer(this.waveTimer, this.getCurrentWaveIntervalSec(), this.matchElapsedSec);
+    this.hud.updateWaveTimer(
+      this.waveTimer,
+      this.getCurrentWaveIntervalSec(),
+      this.matchElapsedSec,
+      this.mapCastleTier
+    );
   }
 
   private registerAnimations() {
@@ -471,6 +480,8 @@ export class TugOfWarScene extends Phaser.Scene {
 
     return {
       waveTimer: this.waveTimer,
+      matchElapsedSec: this.matchElapsedSec,
+      mapCastleTier: this.mapCastleTier,
       slots: slots.map((s) => ({
         id: s.id,
         side: s.side,
@@ -546,6 +557,15 @@ export class TugOfWarScene extends Phaser.Scene {
     const dt = deltaMs / 1000;
     this.matchElapsedSec += dt;
 
+    const targetMapTier =
+      this.matchElapsedSec >= 500 ? 3 : this.matchElapsedSec >= 360 ? 2 : 1;
+    if (targetMapTier > this.mapCastleTier) {
+      this.mapCastleTier = targetMapTier;
+      this.buildingSystem.applyCastleTierBonus('LEFT');
+      this.buildingSystem.applyCastleTierBonus('RIGHT');
+      this.syncHud();
+    }
+
     this.updateCamera(dt);
     this.updateEconomyAndBots(dt);
     this.mapObjectiveSystem.updateCaptureOutposts(dt);
@@ -616,6 +636,11 @@ export class TugOfWarScene extends Phaser.Scene {
         }
       }
     }
-    this.hud.updateWaveTimer(this.waveTimer, currentInterval, this.matchElapsedSec);
+    this.hud.updateWaveTimer(
+      this.waveTimer,
+      currentInterval,
+      this.matchElapsedSec,
+      this.mapCastleTier
+    );
   }
 }

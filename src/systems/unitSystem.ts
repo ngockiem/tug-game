@@ -1223,6 +1223,35 @@ export class UnitSystem {
     return count;
   }
 
+  private doesLaneNeedDefenseHelp(side: Side, defendLane: Lane, excludeUnit?: Unit): boolean {
+    const enemySide: Side = side === 'LEFT' ? 'RIGHT' : 'LEFT';
+    let enemyThreats = 0;
+    let alliesCovering = 0;
+
+    for (const o of this.units) {
+      if (o.state === 'DEAD') continue;
+      if (o.side === enemySide) {
+        if (!this.canSideSeeUnit(side, o)) continue;
+        const inDefenseZone =
+          side === 'LEFT' ? o.x <= 1850 : o.x >= WORLD_WIDTH - 1850;
+        const inBaseCorridor =
+          side === 'LEFT' ? o.x <= 1280 : o.x >= WORLD_WIDTH - 1280;
+        if (inDefenseZone && (o.lane === defendLane || inBaseCorridor)) {
+          enemyThreats++;
+        }
+      } else if (o !== excludeUnit && o.side === side) {
+        const inDefendingHalf =
+          side === 'LEFT' ? o.x <= 2400 : o.x >= WORLD_WIDTH - 2400;
+        if ((o.lane === defendLane && inDefendingHalf) || o.rerouteLane === defendLane) {
+          alliesCovering++;
+        }
+      }
+    }
+
+    if (enemyThreats === 0) return false;
+    return alliesCovering <= enemyThreats;
+  }
+
   private isInEnemyDeepBaseZone(side: Side, x: number): boolean {
     return side === 'LEFT' ? x >= WORLD_WIDTH - 1750 : x <= 1750;
   }
@@ -1249,12 +1278,15 @@ export class UnitSystem {
       (s) => s.alliedSide === enemySide && s.lane === 'MAIN'
     );
 
+    let assassinCanAttackTower: ((tower: Structure) => boolean) | null = null;
+
     if (isAssassin) {
       const inEnemyDeep = this.isInEnemyDeepBaseZone(me.side, me.x);
-      const enemiesNearMe = this.countUnitsNearPoint(enemySide, me.x, me.y, 320);
+      const enemiesNearMe = this.countUnitsNearPoint(enemySide, me.x, me.y, 300);
       const enemiesWithin170 = this.countUnitsNearPoint(enemySide, me.x, me.y, 170);
       const alliesNearMe = this.countUnitsNearPoint(me.side, me.x, me.y, 300, me);
       const otherLane: Lane = me.lane === 'TOP' ? 'BOTTOM' : 'TOP';
+      const enemyCanSeeMe = this.canSideSeeUnit(enemySide, me);
 
       let enemyDeepCount = 0;
       let alliesDeepCount = 0;
@@ -1263,6 +1295,8 @@ export class UnitSystem {
       let otherLaneAllies = 0;
       let enemyBaseCorridorCrowded = 0;
       let pathBlockedByFrontCrowd = 0;
+      let hasCloseRangedAmbush = false;
+      let hasCloseMeleeWeakTarget = false;
 
       for (const o of this.units) {
         if (o.state === 'DEAD' || o === me) continue;
@@ -1271,6 +1305,14 @@ export class UnitSystem {
           else alliesDeepCount++;
         }
         if (o.side === enemySide) {
+          const distToO = Math.hypot(o.x - me.x, o.y - me.y);
+          const isWeakOrRanged =
+            RANGED_UNIT_TYPES.has(o.type) || o.type === 'cannon' || o.hp <= 150;
+          if (isWeakOrRanged && this.canSideSeeUnit(me.side, o)) {
+            if (distToO <= 220) hasCloseRangedAmbush = true;
+            if (distToO <= 125) hasCloseMeleeWeakTarget = true;
+          }
+
           if (o.lane === otherLane) {
             otherLaneEnemies++;
             if (RANGED_UNIT_TYPES.has(o.type) || o.type === 'cannon') {
@@ -1285,7 +1327,7 @@ export class UnitSystem {
             me.side === 'LEFT'
               ? o.lane === me.lane && o.x >= me.x - 40 && o.x <= WORLD_WIDTH - 1150
               : o.lane === me.lane && o.x <= me.x + 40 && o.x >= 1150;
-          if (betweenMeAndDoor && Math.hypot(o.x - me.x, o.y - me.y) <= 280) {
+          if (betweenMeAndDoor && distToO <= 280) {
             pathBlockedByFrontCrowd++;
           }
         } else if (o.lane === otherLane) {
@@ -1293,12 +1335,26 @@ export class UnitSystem {
         }
       }
 
-      // Kịch bản 1: Đang rút lui thẳng về theo lane hiện tại cho tới khi kích hoạt lại tàn hình (hoặc về sát cửa nhà)
+      assassinCanAttackTower = (tower: Structure): boolean => {
+        const towerDefenders = this.countUnitsNearPoint(enemySide, tower.x, tower.y, 280);
+        const alliesAtTower = this.countUnitsNearPoint(me.side, tower.x, tower.y, 300, me);
+        if (alliesAtTower >= 2 && towerDefenders <= alliesAtTower + 1) {
+          return true;
+        }
+        if (tower.hp <= 220 && towerDefenders === 0 && enemiesWithin170 === 0) {
+          return true;
+        }
+        return false;
+      };
+
+      // Kịch bản 1: Đang rút lui theo lane cho tới khi an toàn / tàn hình lại hoặc gặp đồng minh hỗ trợ
       if (me.assassinPlan === 'RETREAT_LANE') {
         const reachedOwnGate =
           me.side === 'LEFT' ? me.x <= 1450 : me.x >= WORLD_WIDTH - 1450;
-        const stealthReady = me.isStealthed && me.assassinPlanTimer <= 0;
-        if (!stealthReady && !reachedOwnGate) {
+        const enemiesWithin260 = this.countUnitsNearPoint(enemySide, me.x, me.y, 260);
+        const stealthReady = me.isStealthed && enemiesWithin260 <= 1 && me.assassinPlanTimer <= 0;
+        const regroupedWithAllies = alliesNearMe >= 2 && me.assassinPlanTimer <= 0;
+        if (!stealthReady && !regroupedWithAllies && !reachedOwnGate) {
           me.isRetreating = true;
           return null;
         }
@@ -1318,12 +1374,12 @@ export class UnitSystem {
           me.laneSwitchCooldown = 8.0;
           me.isRetreating = false;
         } else if (
-          (!me.isStealthed && enemiesWithin170 >= 3) ||
+          (enemyCanSeeMe && enemiesWithin170 >= 3 && !hasCloseMeleeWeakTarget) ||
           me.assassinPlanTimer <= 0
         ) {
           me.assassinPlan = 'RETREAT_LANE';
           me.assassinPlanLane = me.lane;
-          me.assassinPlanTimer = 3.5;
+          me.assassinPlanTimer = 2.0;
           me.isRetreating = true;
           return null;
         } else {
@@ -1332,18 +1388,26 @@ export class UnitSystem {
         }
       }
 
+      // Nếu đang tàn hình (địch không nhìn thấy) và có mục tiêu yếu/đánh xa ngay gần -> giữ ý đồ ám sát, không bỏ chạy!
+      const stealthedAmbushReady =
+        me.isStealthed && !enemyCanSeeMe && hasCloseRangedAmbush && enemiesWithin170 <= 4;
+      const engagedWeakRanged = hasCloseMeleeWeakTarget && enemiesWithin170 <= 3;
+
       const enemyTooCrowded =
-        (inEnemyDeep &&
+        !stealthedAmbushReady &&
+        !engagedWeakRanged &&
+        ((enemyCanSeeMe &&
+          inEnemyDeep &&
           ((enemiesNearMe >= 3 && enemiesNearMe >= alliesNearMe + 2) ||
             (enemyDeepCount >= 5 && alliesDeepCount <= 2))) ||
-        (enemiesNearMe >= 5 && alliesNearMe <= 1);
+          (enemyCanSeeMe && enemiesNearMe >= 4 && alliesNearMe <= 1) ||
+          (enemyDeepCount >= 6 && alliesDeepCount <= 1 && !hasCloseRangedAmbush));
 
       const pickSafeTowerForAssassin = (): Structure | null => {
         const candidates = [enemyLaneTower, otherLaneTower].filter((t): t is Structure => Boolean(t));
         for (const t of candidates) {
-          const towerDefenders = this.countUnitsNearPoint(enemySide, t.x, t.y, 260);
           const distToTower = Math.hypot(t.x - me.x, t.y - me.y);
-          if (towerDefenders <= 2 && distToTower <= 650 && enemiesWithin170 <= 2) {
+          if (distToTower <= 650 && assassinCanAttackTower!(t)) {
             return t;
           }
         }
@@ -1385,7 +1449,7 @@ export class UnitSystem {
           };
         }
 
-        const retreatDelay = me.isStealthed ? 2.2 : 0.4;
+        const retreatDelay = me.isStealthed ? 1.5 : 0.8;
         me.assassinPlan = 'RETREAT_LANE';
         me.assassinPlanLane = me.lane;
         me.assassinPlanTimer = retreatDelay;
@@ -1410,12 +1474,7 @@ export class UnitSystem {
             Math.hypot(o.x - me.x, o.y - me.y) <= 185
         );
         if (!enemyBlockingCurrentLane) {
-          const targetLaneThreatExists = this.units.some((o) => {
-            if (o.state === 'DEAD' || o.side !== enemySide || o.lane !== me.rerouteLane) return false;
-            if (!this.canSideSeeUnit(me.side, o)) return false;
-            return me.side === 'LEFT' ? o.x <= 1650 : o.x >= WORLD_WIDTH - 1650;
-          });
-          if (targetLaneThreatExists) {
+          if (this.doesLaneNeedDefenseHelp(me.side, me.rerouteLane, me)) {
             return null;
           }
           me.rerouteLane = null;
@@ -1428,6 +1487,17 @@ export class UnitSystem {
     let bestY = 0;
     let bestScore = Infinity;
     let bestDist = Infinity;
+
+    const hasCloseSameLaneEnemy =
+      !isAssassin &&
+      this.units.some(
+        (o) =>
+          o.state !== 'DEAD' &&
+          o.side === enemySide &&
+          o.lane === me.lane &&
+          this.canSideSeeUnit(me.side, o) &&
+          Math.hypot(o.x - me.x, o.y - me.y) <= 340
+      );
 
     for (const o of this.units) {
       if (o.state === 'DEAD' || o.side === me.side) continue;
@@ -1456,9 +1526,11 @@ export class UnitSystem {
 
         const ownBaseDefenseAlert =
           !pastTwoThirdsLane &&
+          !hasCloseSameLaneEnemy &&
           me.laneSwitchCooldown <= 0 &&
           ((me.side === 'LEFT' && me.x <= 1240 + laneSpan * (2 / 3) && o.x <= 1650) ||
-            (me.side === 'RIGHT' && me.x >= WORLD_WIDTH - 1240 - laneSpan * (2 / 3) && o.x >= WORLD_WIDTH - 1650));
+            (me.side === 'RIGHT' && me.x >= WORLD_WIDTH - 1240 - laneSpan * (2 / 3) && o.x >= WORLD_WIDTH - 1650)) &&
+          this.doesLaneNeedDefenseHelp(me.side, o.lane, me);
 
         const allowCrossLane =
           bothInOwnBase ||
@@ -1483,7 +1555,13 @@ export class UnitSystem {
         if (targetDeepInEnemyBase && d > 130) {
           const defendersAroundTarget = this.countUnitsNearPoint(enemySide, o.x, o.y, 320);
           const alliesAroundTarget = this.countUnitsNearPoint(me.side, o.x, o.y, 320, me);
-          if (defendersAroundTarget >= 4 && alliesAroundTarget <= 1) {
+          const canAmbushWeak =
+            me.isStealthed &&
+            !this.canSideSeeUnit(enemySide, me) &&
+            (RANGED_UNIT_TYPES.has(o.type) || o.type === 'cannon') &&
+            d <= 260 &&
+            defendersAroundTarget <= 4;
+          if (!canAmbushWeak && defendersAroundTarget >= 4 && alliesAroundTarget <= 1) {
             continue;
           }
         }
@@ -1567,26 +1645,36 @@ export class UnitSystem {
         };
       }
 
-      // Nếu không có mục tiêu an toàn (do căn cứ địch quá đông hoặc hết lính), chuyển sang phá trụ nếu an toàn
+      // Sát thủ tuyệt đối không tự lao lên đánh trụ một mình khi chưa có đồng minh tank
       const fallbackTower = enemyLaneTower ?? otherLaneTower;
       if (fallbackTower) {
-        const defendersNearTower = this.countUnitsNearPoint(
-          enemySide,
-          fallbackTower.x,
-          fallbackTower.y,
-          280
-        );
-        const alliesNearTower = this.countUnitsNearPoint(
-          me.side,
-          fallbackTower.x,
-          fallbackTower.y,
-          300,
-          me
-        );
-        if (defendersNearTower >= 4 && alliesNearTower <= 1) {
+        if (!assassinCanAttackTower || !assassinCanAttackTower(fallbackTower)) {
+          const distToTower = Math.hypot(fallbackTower.x - me.x, fallbackTower.y - me.y);
+          if (distToTower > fallbackTower.attackRange + 120) {
+            // Còn ở xa trụ: cứ tiến lên ẩn thân đón đầu đợt lính địch tiếp theo
+            me.isRetreating = false;
+            return null;
+          }
+
+          const otherLane: Lane = me.lane === 'TOP' ? 'BOTTOM' : 'TOP';
+          const nearEnemyGate =
+            me.side === 'LEFT' ? me.x >= WORLD_WIDTH - 1900 : me.x <= 1900;
+          const otherLaneActive = this.units.some(
+            (o) =>
+              o.state !== 'DEAD' &&
+              o.lane === otherLane &&
+              (o.side === me.side || this.canSideSeeUnit(me.side, o))
+          );
+          if (nearEnemyGate && me.laneSwitchCooldown <= 0 && otherLaneActive) {
+            me.assassinPlan = 'FLANK_OTHER_LANE';
+            me.assassinPlanLane = otherLane;
+            me.assassinPlanTimer = 6.0;
+            me.isRetreating = false;
+            return null;
+          }
           me.assassinPlan = 'RETREAT_LANE';
           me.assassinPlanLane = me.lane;
-          me.assassinPlanTimer = 3.5;
+          me.assassinPlanTimer = 1.6;
           me.isRetreating = true;
           return null;
         }
@@ -1606,7 +1694,7 @@ export class UnitSystem {
       return null;
     }
 
-    // Non-assassin: chỉ đảo đường cứu nhà khi chưa đi quá 2/3 lane
+    // Non-assassin: chỉ đảo đường cứu nhà khi chưa đi quá 2/3 lane và bên kia chưa đông hơn địch
     if (bestObj && bestObj.lane !== me.lane && me.laneSwitchCooldown <= 0) {
       const effectiveMeleeOrRanged = getUnitEffectiveRange(me.type, me.rangeOffset);
       const laneSpan = WORLD_WIDTH - 2480;
@@ -1617,7 +1705,11 @@ export class UnitSystem {
       if (me.x < 1240 || me.x > WORLD_WIDTH - 1240) {
         me.lane = bestObj.lane;
         me.laneSwitchCooldown = 8.0;
-      } else if (laneProgress <= 2 / 3 && bestDist > effectiveMeleeOrRanged) {
+      } else if (
+        laneProgress <= 2 / 3 &&
+        bestDist > effectiveMeleeOrRanged &&
+        this.doesLaneNeedDefenseHelp(me.side, bestObj.lane, me)
+      ) {
         me.rerouteLane = bestObj.lane;
         me.laneSwitchCooldown = 8.0;
         return null;
