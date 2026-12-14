@@ -54,6 +54,7 @@ export interface HudCallbacks {
 export interface MinimapSnapshot {
   scrollX: number;
   scrollY: number;
+  zoom?: number;
   buildings: { x: number; y: number; side: Side }[];
   structures: { x: number; y: number; side: Side; isMain: boolean }[];
   units: { x: number; y: number; side: Side }[];
@@ -656,8 +657,14 @@ export class HudController {
       this.ctx.fillRect(u.x * sx - 1.5, u.y * sy - 1.5, 3, 3);
     }
 
+    const z = snap.zoom ?? 1;
+    const visW = VIEW_WIDTH / z;
+    const visH = VIEW_HEIGHT / z;
+    const visX = snap.scrollX + VIEW_WIDTH / 2 - visW / 2;
+    const visY = snap.scrollY + VIEW_HEIGHT / 2 - visH / 2;
+
     this.ctx.strokeStyle = '#ffd700';
     this.ctx.lineWidth = 1.5;
-    this.ctx.strokeRect(snap.scrollX * sx, snap.scrollY * sy, VIEW_WIDTH * sx, VIEW_HEIGHT * sy);
+    this.ctx.strokeRect(visX * sx, visY * sy, visW * sx, visH * sy);
   }
 }

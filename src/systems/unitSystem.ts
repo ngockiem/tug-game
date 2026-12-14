@@ -1004,7 +1004,9 @@ export class UnitSystem {
           : getLaneY(u.lane, rawNextX);
       rawNextY = prevY + (laneCenterY - prevY) * Math.min(1, dt * 5.0);
     } else if (u.isRetreating) {
-      const retreatDir = -dir;
+      const inOwnHalf =
+        u.side === 'LEFT' ? prevX <= WORLD_WIDTH * 0.45 : prevX >= WORLD_WIDTH * 0.55;
+      const retreatDir = inOwnHalf ? dir : -dir;
       rawNextX = prevX + retreatDir * moveSpeed * dt;
       facingLeft = retreatDir < 0;
       const laneCenterY =
@@ -1079,11 +1081,11 @@ export class UnitSystem {
         }
         rawNextY = this.clampRawYToCorridor(u.lane, rawNextX, rawNextY);
       } else {
-        // Mục tiêu ở lane khác: chạy về cửa căn cứ gần nhất để đổi lane vòng sang săn mục tiêu
-        const viaLeft = Math.abs(prevX - 1200) + Math.abs(target.x - 1200);
-        const viaRight =
-          Math.abs(prevX - (WORLD_WIDTH - 1200)) + Math.abs(target.x - (WORLD_WIDTH - 1200));
-        const exitDir = viaLeft < viaRight ? -1 : 1;
+        // Chỉ vòng về cửa căn cứ nhà khi mục tiêu đang xâm nhập ngay gần căn cứ mình; ngược lại tiến về phía trước
+        const targetInvadingOwnBase =
+          u.side === 'LEFT' ? target.x <= 1550 : target.x >= WORLD_WIDTH - 1550;
+        const ownNearby = u.side === 'LEFT' ? prevX <= 1750 : prevX >= WORLD_WIDTH - 1750;
+        const exitDir = targetInvadingOwnBase && ownNearby ? -dir : dir;
         rawNextX = prevX + exitDir * moveSpeed * dt;
         const laneCenterY =
           rawNextX < 1240 || rawNextX > WORLD_WIDTH - 1240
@@ -1267,6 +1269,8 @@ export class UnitSystem {
   } | null {
     const enemySide: Side = me.side === 'LEFT' ? 'RIGHT' : 'LEFT';
     const isAssassin = this.isAssassinType(me.type);
+    const inOwnDefensiveHalf =
+      me.side === 'LEFT' ? me.x < WORLD_WIDTH * 0.48 : me.x > WORLD_WIDTH * 0.52;
     const structures = this.deps.getStructures();
 
     const enemyTowers = structures.filter(
@@ -1347,14 +1351,14 @@ export class UnitSystem {
         return false;
       };
 
-      // Kịch bản 1: Đang rút lui theo lane cho tới khi an toàn / tàn hình lại hoặc gặp đồng minh hỗ trợ
+      // Kịch bản 1: Đang rút lui theo lane cho tới khi về tới giữa sân an toàn / tàn hình lại hoặc gặp đồng minh
       if (me.assassinPlan === 'RETREAT_LANE') {
-        const reachedOwnGate =
-          me.side === 'LEFT' ? me.x <= 1450 : me.x >= WORLD_WIDTH - 1450;
+        const reachedSafeMid =
+          me.side === 'LEFT' ? me.x <= WORLD_WIDTH * 0.45 : me.x >= WORLD_WIDTH * 0.55;
         const enemiesWithin260 = this.countUnitsNearPoint(enemySide, me.x, me.y, 260);
         const stealthReady = me.isStealthed && enemiesWithin260 <= 1 && me.assassinPlanTimer <= 0;
         const regroupedWithAllies = alliesNearMe >= 2 && me.assassinPlanTimer <= 0;
-        if (!stealthReady && !regroupedWithAllies && !reachedOwnGate) {
+        if (!stealthReady && !regroupedWithAllies && !reachedSafeMid) {
           me.isRetreating = true;
           return null;
         }
@@ -1377,23 +1381,29 @@ export class UnitSystem {
           (enemyCanSeeMe && enemiesWithin170 >= 3 && !hasCloseMeleeWeakTarget) ||
           me.assassinPlanTimer <= 0
         ) {
-          me.assassinPlan = 'RETREAT_LANE';
-          me.assassinPlanLane = me.lane;
-          me.assassinPlanTimer = 2.0;
-          me.isRetreating = true;
-          return null;
+          if (!inOwnDefensiveHalf) {
+            me.assassinPlan = 'RETREAT_LANE';
+            me.assassinPlanLane = me.lane;
+            me.assassinPlanTimer = 2.0;
+            me.isRetreating = true;
+            return null;
+          }
+          me.assassinPlan = 'NONE';
+          me.assassinPlanLane = null;
+          me.isRetreating = false;
         } else {
           me.isRetreating = false;
           return null;
         }
       }
 
-      // Nếu đang tàn hình (địch không nhìn thấy) và có mục tiêu yếu/đánh xa ngay gần -> giữ ý đồ ám sát, không bỏ chạy!
+      // Nếu đang tàng hình (địch không nhìn thấy) và có mục tiêu yếu/đánh xa ngay gần -> giữ ý đồ ám sát, không bỏ chạy!
       const stealthedAmbushReady =
         me.isStealthed && !enemyCanSeeMe && hasCloseRangedAmbush && enemiesWithin170 <= 4;
       const engagedWeakRanged = hasCloseMeleeWeakTarget && enemiesWithin170 <= 3;
 
       const enemyTooCrowded =
+        !inOwnDefensiveHalf &&
         !stealthedAmbushReady &&
         !engagedWeakRanged &&
         ((enemyCanSeeMe &&
@@ -1542,13 +1552,25 @@ export class UnitSystem {
           continue;
         }
       } else {
-        // Nếu vừa đảo lane sang đánh bọc hậu thì giữ hướng lane mới, tránh lắc qua lại
-        if (
-          me.laneSwitchCooldown > 0 &&
-          o.lane !== me.lane &&
-          !(me.x < 1240 || me.x > WORLD_WIDTH - 1240)
-        ) {
-          continue;
+        // Sát thủ ở ngoài hành lang căn cứ không quay ngược về nhà để đuổi mục tiêu ở lane bên kia
+        const meInAnyBaseCorridor = me.x < 1240 || me.x > WORLD_WIDTH - 1240;
+        if (o.lane !== me.lane && !meInAnyBaseCorridor) {
+          const nearEnemyGate =
+            me.side === 'LEFT' ? me.x >= WORLD_WIDTH - 1900 : me.x <= 1900;
+          const targetInEnemyHalf =
+            me.side === 'LEFT' ? o.x >= WORLD_WIDTH - 1950 : o.x <= 1950;
+          const canFlankAcrossEnemyGate =
+            nearEnemyGate && targetInEnemyHalf && me.laneSwitchCooldown <= 0;
+
+          const meNearOwnBase = me.side === 'LEFT' ? me.x <= 1700 : me.x >= WORLD_WIDTH - 1700;
+          const enemyInvadingOwnBase =
+            me.side === 'LEFT' ? o.x <= 1550 : o.x >= WORLD_WIDTH - 1550;
+          const canDefendOwnBaseCrossLane =
+            meNearOwnBase && enemyInvadingOwnBase && me.laneSwitchCooldown <= 0;
+
+          if (!canFlankAcrossEnemyGate && !canDefendOwnBaseCrossLane) {
+            continue;
+          }
         }
         // Không lao sâu vào vùng căn cứ địch nếu quanh mục tiêu đó quá đông lính bảo vệ
         const targetDeepInEnemyBase = me.side === 'LEFT' ? o.x >= WORLD_WIDTH - 1650 : o.x <= 1650;
@@ -1672,10 +1694,12 @@ export class UnitSystem {
             me.isRetreating = false;
             return null;
           }
-          me.assassinPlan = 'RETREAT_LANE';
-          me.assassinPlanLane = me.lane;
-          me.assassinPlanTimer = 1.6;
-          me.isRetreating = true;
+          if (!inOwnDefensiveHalf) {
+            me.assassinPlan = 'RETREAT_LANE';
+            me.assassinPlanLane = me.lane;
+            me.assassinPlanTimer = 1.6;
+            me.isRetreating = true;
+          }
           return null;
         }
         if (fallbackTower.lane !== 'MAIN' && (me.x < 1240 || me.x > WORLD_WIDTH - 1240)) {
@@ -1997,15 +2021,18 @@ export class UnitSystem {
     }
 
     if (cfg.splashRadius && cfg.splashRatio) {
+      const dirSign = tx >= u.x ? 1 : -1;
       for (const o of this.units) {
-        if (
-          o !== target &&
-          o.state !== 'DEAD' &&
-          o.side !== u.side &&
-          Math.hypot(o.x - tx, o.y - ty) <= cfg.splashRadius
-        ) {
+        if (o === target || o.state === 'DEAD' || o.side === u.side) continue;
+        const nearHit = Math.hypot(o.x - tx, o.y - ty) <= cfg.splashRadius;
+        const inForwardReach =
+          Math.hypot(o.x - u.x, o.y - u.y) <= cfg.range && (o.x - u.x) * dirSign >= -10;
+        if (nearHit || inForwardReach) {
           this.applyHit(u.side, u.ownerId, u.type, o, baseAttackDmg * cfg.splashRatio, false);
         }
+      }
+      if (u.type === 'knight') {
+        this.playKnightCleaveVfx(u.x, u.y - 20, dirSign, cfg.splashRadius, u.y + 4);
       }
     }
   }
@@ -2522,6 +2549,38 @@ export class UnitSystem {
         onComplete: () => puff.destroy(),
       });
     }
+  }
+
+  private playKnightCleaveVfx(
+    x: number,
+    y: number,
+    dirSign: number,
+    radius: number,
+    depth: number
+  ) {
+    const arc = this.deps.scene.add
+      .arc(
+        x + dirSign * 12,
+        y,
+        Math.max(24, radius * 0.72),
+        -52,
+        52,
+        false,
+        0xcbd5e1,
+        0.07
+      )
+      .setStrokeStyle(2.5, 0xe2e8f0, 0.34)
+      .setRotation(dirSign > 0 ? 0 : Math.PI)
+      .setDepth(depth);
+    this.deps.scene.tweens.add({
+      targets: arc,
+      scaleX: 1.16,
+      scaleY: 1.06,
+      alpha: 0,
+      duration: 150,
+      ease: 'Quad.easeOut',
+      onComplete: () => arc.destroy(),
+    });
   }
 
   private playAmbushSlashVfx(x: number, y: number, dirSign: number, isMaster: boolean) {

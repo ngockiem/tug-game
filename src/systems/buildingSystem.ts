@@ -50,13 +50,11 @@ export class BuildingSystem {
         for (let row = 0; row < 4; row++) {
           const x = startX + dirX * col * 86;
           const y = startY + row * 82;
-          const rect = this.deps.scene.add
-            .rectangle(x, y, 74, 72, 0xffffff, side === 'LEFT' ? 0.08 : 0.04)
-            .setStrokeStyle(
-              1.5,
-              side === 'LEFT' ? 0x90cdf4 : 0xfeb2b2,
-              side === 'LEFT' ? 0.55 : 0.3
-            );
+          const sprite = this.deps.scene.add
+            .image(x, y, 'slot_locked')
+            .setOrigin(0.5, 0.42)
+            .setScale(0.24)
+            .setDepth(-20 + y * 0.01);
 
           const slot: BuildSlot = {
             id: id++,
@@ -69,12 +67,12 @@ export class BuildingSystem {
             purchased: false,
             x,
             y,
-            rect,
+            sprite,
             building: null,
           };
           if (side === 'LEFT') {
-            rect.setInteractive({ useHandCursor: true });
-            rect.on('pointerup', (p: Phaser.Input.Pointer) => {
+            sprite.setInteractive({ useHandCursor: true });
+            sprite.on('pointerup', (p: Phaser.Input.Pointer) => {
               const downPos = this.deps.getPointerDownPos();
               if (Math.hypot(p.x - downPos.x, p.y - downPos.y) < 8) {
                 this.selectSlot(slot);
@@ -92,17 +90,40 @@ export class BuildingSystem {
     makeCorner('RIGHT', 'BOTTOM_CORNER', WORLD_WIDTH - 340, -1, 745);
   }
 
-  private applySlotDefaultVisual(s: BuildSlot, sideTier: number) {
-    if (s.side !== 'LEFT') return;
-    if (s.unlocked) {
-      s.rect.setFillStyle(0xffffff, 0.08).setStrokeStyle(1.5, 0x90cdf4, 0.55);
+  private updateSlotVisual(s: BuildSlot, sideTier: number) {
+    const isSelected = s.side === 'LEFT' && this.selectedSlot === s;
+
+    if (isSelected) {
+      s.sprite.setTexture('slot_selected').setAlpha(1);
+      if (!s.unlocked) {
+        const canBuy = s.isExpansion && !s.purchased && sideTier >= 3;
+        s.sprite.setTint(canBuy ? 0xfef08a : 0xcbd5e1);
+      } else {
+        s.sprite.clearTint();
+      }
       return;
     }
-    const playerCanBuyExpansion = s.isExpansion && !s.purchased && sideTier >= 3;
-    if (playerCanBuyExpansion) {
-      s.rect.setFillStyle(0x744210, 0.28).setStrokeStyle(1.5, 0xfacc15, 0.75);
+
+    if (s.unlocked) {
+      s.sprite.setTexture('slot_unlocked');
+      if (s.side === 'LEFT') {
+        s.sprite.clearTint().setAlpha(1);
+      } else {
+        s.sprite.setTint(0xfca5a5).setAlpha(0.68);
+      }
+      return;
+    }
+
+    s.sprite.setTexture('slot_locked');
+    if (s.side === 'LEFT') {
+      const canBuyExpansion = s.isExpansion && !s.purchased && sideTier >= 3;
+      if (canBuyExpansion) {
+        s.sprite.setTint(0xfde047).setAlpha(0.95);
+      } else {
+        s.sprite.clearTint().setAlpha(0.88);
+      }
     } else {
-      s.rect.setFillStyle(0x1a202c, 0.35).setStrokeStyle(1, 0x718096, 0.25);
+      s.sprite.setTint(0x94a3b8).setAlpha(0.55);
     }
   }
 
@@ -117,40 +138,33 @@ export class BuildingSystem {
             ? s.col <= 3 && s.row <= 2
             : s.col <= 2 && s.row <= 1;
       s.unlocked = unlocked;
-      this.applySlotDefaultVisual(s, tier);
-    }
-    if (side === 'LEFT' && this.selectedSlot) {
-      this.selectedSlot.rect.setStrokeStyle(3, 0xffd700, 1);
+      this.updateSlotVisual(s, tier);
     }
   }
 
   public selectSlot(slot: BuildSlot) {
     if (this.deps.isGameOver()) return;
-    if (this.selectedSlot) {
-      this.applySlotDefaultVisual(
-        this.selectedSlot,
-        this.deps.getSideCastleTier(this.selectedSlot.side)
-      );
-    }
+    const prev = this.selectedSlot;
     this.selectedSlot = slot;
-    slot.rect.setStrokeStyle(3, 0xffd700, 1);
+    if (prev && prev !== slot) {
+      this.updateSlotVisual(prev, this.deps.getSideCastleTier(prev.side));
+    }
+    this.updateSlotVisual(slot, this.deps.getSideCastleTier(slot.side));
     this.deps.onSyncHud();
   }
 
   public purchaseExtraSlot(slot: BuildSlot, ownerId: CommanderId): boolean {
     const cmd = this.deps.commanders[ownerId];
     if (!slot.isExpansion || slot.purchased || slot.side !== cmd.side) return false;
-    if (this.deps.getSideCastleTier(cmd.side) < 3 || cmd.gold < EXTRA_SLOT_COST) return false;
+    const sideTier = this.deps.getSideCastleTier(cmd.side);
+    if (sideTier < 3 || cmd.gold < EXTRA_SLOT_COST) return false;
 
     cmd.gold -= EXTRA_SLOT_COST;
     slot.purchased = true;
     slot.purchasedBy = ownerId;
     slot.unlocked = true;
 
-    this.applySlotDefaultVisual(slot, this.deps.getSideCastleTier(cmd.side));
-    if (this.selectedSlot === slot) {
-      slot.rect.setStrokeStyle(3, 0xffd700, 1);
-    }
+    this.updateSlotVisual(slot, sideTier);
     this.deps.onSyncHud();
     return true;
   }

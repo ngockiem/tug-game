@@ -38,6 +38,8 @@ const BASE_SPRITE_UNITS = [
 ] as const;
 
 const WAVE_INTERVAL_SEC = 20.0;
+const MIN_ZOOM = VIEW_HEIGHT / WORLD_HEIGHT;
+const MAX_ZOOM = 2.0;
 
 export class TugOfWarScene extends Phaser.Scene {
   private commanders!: Record<CommanderId, CommanderEconomy>;
@@ -202,6 +204,18 @@ export class TugOfWarScene extends Phaser.Scene {
       this.load.image(`fx_holy_${i}`, `${fxPath}/fx_holy_${i}.png`);
       this.load.image(`fx_explosion_${i}`, `${fxPath}/fx_explosion_${i}.png`);
     }
+
+    const mapPath = '/assets/map';
+    for (const key of [
+      'tile_grass',
+      'tile_road',
+      'tile_courtyard',
+      'slot_unlocked',
+      'slot_locked',
+      'slot_selected',
+    ]) {
+      this.load.image(key, `${mapPath}/${key}.webp`);
+    }
   }
 
   create() {
@@ -211,7 +225,9 @@ export class TugOfWarScene extends Phaser.Scene {
     this.mapCastleTier = 1;
     this.initCommanders();
     this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    this.cameras.main.setZoom(1);
     this.cameras.main.scrollY = (WORLD_HEIGHT - VIEW_HEIGHT) / 2;
+    this.clampCameraScroll();
 
     this.registerAnimations();
     this.drawMap();
@@ -331,8 +347,9 @@ export class TugOfWarScene extends Phaser.Scene {
         onResearchFireArrows: () => this.buildingSystem.researchFireArrows('PLAYER'),
       },
       (wx, wy) => {
-        this.cameras.main.scrollX = Phaser.Math.Clamp(wx, 0, WORLD_WIDTH - VIEW_WIDTH);
-        this.cameras.main.scrollY = Phaser.Math.Clamp(wy, 0, WORLD_HEIGHT - VIEW_HEIGHT);
+        this.cameras.main.scrollX = wx;
+        this.cameras.main.scrollY = wy;
+        this.clampCameraScroll();
       }
     );
     this.syncHud();
@@ -386,53 +403,129 @@ export class TugOfWarScene extends Phaser.Scene {
     }
   }
 
+  private getMapTileKey(tx: number, ty: number): 'tile_courtyard' | 'tile_road' | 'tile_grass' {
+    if ((tx < 1280 || tx > WORLD_WIDTH - 1280) && Math.abs(ty - WORLD_HEIGHT / 2) <= 125) {
+      return 'tile_courtyard';
+    }
+    if (
+      Math.abs(ty - getLaneY('TOP', tx)) <= 105 ||
+      Math.abs(ty - getLaneY('BOTTOM', tx)) <= 105
+    ) {
+      return 'tile_road';
+    }
+    return 'tile_grass';
+  }
+
   private drawMap() {
-    this.add.rectangle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, WORLD_WIDTH, WORLD_HEIGHT, 0x355726);
-    const g = this.add.graphics();
+    this.add
+      .rectangle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, WORLD_WIDTH, WORLD_HEIGHT, 0x161f1a)
+      .setDepth(-110);
 
-    g.lineStyle(210, 0x5c4730, 1);
-    this.strokeLane(g, 'TOP');
-    this.strokeLane(g, 'BOTTOM');
+    const tileW = 128;
+    const tileH = 64;
+    const stepY = tileH / 2;
+    const minRow = -2;
+    const maxRow = Math.ceil(WORLD_HEIGHT / stepY) + 3;
+    const minCol = -1;
+    const maxCol = Math.ceil(WORLD_WIDTH / tileW) + 1;
 
-    g.lineStyle(190, 0x8b7050, 1);
-    this.strokeLane(g, 'TOP');
-    this.strokeLane(g, 'BOTTOM');
+    const scaleByKey: Record<'tile_grass' | 'tile_road' | 'tile_courtyard', number> = {
+      tile_grass: 134 / Math.max(1, this.textures.getFrame('tile_grass').width),
+      tile_road: 131 / Math.max(1, this.textures.getFrame('tile_road').width),
+      tile_courtyard: 131 / Math.max(1, this.textures.getFrame('tile_courtyard').width),
+    };
 
-    g.lineStyle(2, 0x735b40, 0.45);
-    this.strokeLane(g, 'TOP');
-    this.strokeLane(g, 'BOTTOM');
+    const tintByKey: Record<'tile_grass' | 'tile_road' | 'tile_courtyard', number> = {
+      tile_grass: 0x899584,
+      tile_road: 0x7b756f,
+      tile_courtyard: 0x8b929d,
+    };
 
-    g.fillStyle(0x5c4730, 1);
-    g.fillRect(140, WORLD_HEIGHT / 2 - 115, 1140, 230);
-    g.fillRect(WORLD_WIDTH - 1280, WORLD_HEIGHT / 2 - 115, 1140, 230);
+    // Chia thành 2 RenderTexture (2400x1200) để tương thích mọi GPU WebGL (<= 4096px) và giữ FPS mượt
+    const chunkWidth = 2400;
+    const chunks: { x: number; rt: Phaser.GameObjects.RenderTexture }[] = [];
+    for (let cx = 0; cx < WORLD_WIDTH; cx += chunkWidth) {
+      const w = Math.min(chunkWidth, WORLD_WIDTH - cx);
+      const rt = this.add
+        .renderTexture(cx, 0, w, WORLD_HEIGHT)
+        .setOrigin(0, 0)
+        .setDepth(-100)
+        .setAlpha(0.82);
+      chunks.push({ x: cx, rt });
+    }
 
-    g.fillStyle(0x8b7050, 1);
-    g.fillRect(140, WORLD_HEIGHT / 2 - 102, 1140, 204);
-    g.fillRect(WORLD_WIDTH - 1280, WORLD_HEIGHT / 2 - 102, 1140, 204);
+    // Lát isometric so le từ trên xuống dưới (row tăng dần) để phần đáy của tile trên không đè mặt tile hàng dưới
+    for (let row = minRow; row <= maxRow; row++) {
+      const ty = row * stepY;
+      const offsetX = Math.abs(row % 2) === 1 ? tileW / 2 : 0;
+
+      for (let col = minCol; col <= maxCol; col++) {
+        const tx = col * tileW + offsetX;
+        const tileKey = this.getMapTileKey(tx, ty);
+        const scale = scaleByKey[tileKey];
+        const tint = tintByKey[tileKey];
+
+        for (const chunk of chunks) {
+          if (tx >= chunk.x - tileW && tx <= chunk.x + chunkWidth + tileW) {
+            chunk.rt.stamp(tileKey, undefined, tx - chunk.x, ty, {
+              originX: 0.5,
+              originY: 0.38,
+              scale,
+              tint,
+            });
+          }
+        }
+      }
+    }
+
+    for (const chunk of chunks) {
+      chunk.rt.render();
+    }
+
+    // Lớp phủ dịu ánh sáng nền đường/cỏ để unit, công trình và hiệu ứng kỹ năng nổi bật hơn
+    this.add
+      .rectangle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, WORLD_WIDTH, WORLD_HEIGHT, 0x0f172a, 0.22)
+      .setDepth(-90);
 
     this.add
-      .rectangle(640, WORLD_HEIGHT / 2, 1240, WORLD_HEIGHT - 40, 0x22384e, 0.25)
-      .setStrokeStyle(2, 0x4299e1, 0.5);
+      .rectangle(640, WORLD_HEIGHT / 2, 1240, WORLD_HEIGHT - 40, 0x22384e, 0.12)
+      .setStrokeStyle(2, 0x4299e1, 0.4)
+      .setDepth(-50);
     this.add
-      .rectangle(WORLD_WIDTH - 640, WORLD_HEIGHT / 2, 1240, WORLD_HEIGHT - 40, 0x4e2222, 0.25)
-      .setStrokeStyle(2, 0xf56565, 0.5);
+      .rectangle(WORLD_WIDTH - 640, WORLD_HEIGHT / 2, 1240, WORLD_HEIGHT - 40, 0x4e2222, 0.12)
+      .setStrokeStyle(2, 0xf56565, 0.4)
+      .setDepth(-50);
 
     this.add
       .text(2400, WORLD_HEIGHT / 2, '⚔️ CHIẾN TRƯỜNG 2v2 • TRỤ ĐỒNG MINH KIỂU DOTA 2 ⚔️', {
         fontSize: '16px',
         color: '#e2e8f0',
         fontStyle: 'bold',
+        stroke: '#0f172a',
+        strokeThickness: 4,
       })
-      .setOrigin(0.5);
+      .setOrigin(0.5)
+      .setDepth(-40);
   }
 
-  private strokeLane(g: Phaser.GameObjects.Graphics, lane: Lane) {
-    g.beginPath();
-    g.moveTo(1240, getLaneY(lane, 1240));
-    for (let x = 1280; x <= WORLD_WIDTH - 1240; x += 40) {
-      g.lineTo(x, getLaneY(lane, x));
-    }
-    g.strokePath();
+  private clampCameraScroll() {
+    const cam = this.cameras.main;
+    const z = cam.zoom;
+    const halfVisW = VIEW_WIDTH / (2 * z);
+    const halfVisH = VIEW_HEIGHT / (2 * z);
+    const minScrollX = halfVisW - VIEW_WIDTH / 2;
+    const maxScrollX = WORLD_WIDTH - halfVisW - VIEW_WIDTH / 2;
+    const minScrollY = halfVisH - VIEW_HEIGHT / 2;
+    const maxScrollY = WORLD_HEIGHT - halfVisH - VIEW_HEIGHT / 2;
+
+    cam.scrollX =
+      minScrollX >= maxScrollX
+        ? (minScrollX + maxScrollX) / 2
+        : Phaser.Math.Clamp(cam.scrollX, minScrollX, maxScrollX);
+    cam.scrollY =
+      minScrollY >= maxScrollY
+        ? (minScrollY + maxScrollY) / 2
+        : Phaser.Math.Clamp(cam.scrollY, minScrollY, maxScrollY);
   }
 
   private setupInputs() {
@@ -445,6 +538,34 @@ export class TugOfWarScene extends Phaser.Scene {
       D: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
     };
 
+    const preventWheelScroll = (e: WheelEvent) => e.preventDefault();
+    this.game.canvas.addEventListener('wheel', preventWheelScroll, { passive: false });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.game.canvas.removeEventListener('wheel', preventWheelScroll);
+    });
+
+    this.input.on(
+      'wheel',
+      (
+        pointer: Phaser.Input.Pointer,
+        _currentlyOver: Phaser.GameObjects.GameObject[],
+        _deltaX: number,
+        deltaY: number
+      ) => {
+        if (deltaY === 0) return;
+        const cam = this.cameras.main;
+        const worldPoint = cam.getWorldPoint(pointer.x, pointer.y);
+        const factor = deltaY < 0 ? 1.12 : 1 / 1.12;
+        const nextZoom = Phaser.Math.Clamp(cam.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+        if (Math.abs(nextZoom - cam.zoom) < 0.0001) return;
+
+        cam.setZoom(nextZoom);
+        cam.scrollX = worldPoint.x - VIEW_WIDTH / 2 - (pointer.x - VIEW_WIDTH / 2) / nextZoom;
+        cam.scrollY = worldPoint.y - VIEW_HEIGHT / 2 - (pointer.y - VIEW_HEIGHT / 2) / nextZoom;
+        this.clampCameraScroll();
+      }
+    );
+
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.isDraggingCam = true;
       this.pointerDownPos = { x: p.x, y: p.y };
@@ -454,16 +575,10 @@ export class TugOfWarScene extends Phaser.Scene {
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       if (this.isDraggingCam && p.isDown) {
-        this.cameras.main.scrollX = Phaser.Math.Clamp(
-          this.camStart.x - (p.x - this.dragStart.x),
-          0,
-          WORLD_WIDTH - VIEW_WIDTH
-        );
-        this.cameras.main.scrollY = Phaser.Math.Clamp(
-          this.camStart.y - (p.y - this.dragStart.y),
-          0,
-          WORLD_HEIGHT - VIEW_HEIGHT
-        );
+        const z = this.cameras.main.zoom;
+        this.cameras.main.scrollX = this.camStart.x - (p.x - this.dragStart.x) / z;
+        this.cameras.main.scrollY = this.camStart.y - (p.y - this.dragStart.y) / z;
+        this.clampCameraScroll();
       }
     });
 
@@ -585,6 +700,7 @@ export class TugOfWarScene extends Phaser.Scene {
     this.hud.drawMinimap({
       scrollX: this.cameras.main.scrollX,
       scrollY: this.cameras.main.scrollY,
+      zoom: this.cameras.main.zoom,
       buildings: slots.filter((s) => s.building).map((s) => ({ x: s.x, y: s.y, side: s.side })),
       structures: structures
         .filter((st) => st.hp > 0)
@@ -602,12 +718,26 @@ export class TugOfWarScene extends Phaser.Scene {
   }
 
   private updateCamera(dt: number) {
-    const speed = 1000;
-    if (this.cursors.left.isDown || this.keys.A.isDown) this.cameras.main.scrollX -= speed * dt;
-    if (this.cursors.right.isDown || this.keys.D.isDown) this.cameras.main.scrollX += speed * dt;
-    if (this.cursors.up.isDown || this.keys.W.isDown) this.cameras.main.scrollY -= speed * dt;
+    const speed = 1000 / this.cameras.main.zoom;
+    let moved = false;
+    if (this.cursors.left.isDown || this.keys.A.isDown) {
+      this.cameras.main.scrollX -= speed * dt;
+      moved = true;
+    }
+    if (this.cursors.right.isDown || this.keys.D.isDown) {
+      this.cameras.main.scrollX += speed * dt;
+      moved = true;
+    }
+    if (this.cursors.up.isDown || this.keys.W.isDown) {
+      this.cameras.main.scrollY -= speed * dt;
+      moved = true;
+    }
     if (this.cursors.down.isDown || this.keys.X.isDown || this.keys.S.isDown) {
       this.cameras.main.scrollY += speed * dt;
+      moved = true;
+    }
+    if (moved) {
+      this.clampCameraScroll();
     }
   }
 

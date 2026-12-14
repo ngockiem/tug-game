@@ -193,8 +193,8 @@ export const UNIT_STATS: Record<UnitType, UnitStats> = {
     armorType: 'HEAVY',
     scale: 0.29,
     hpBarOffsetY: 64,
-    splashRadius: 68,
-    splashRatio: 0.4,
+    splashRadius: 48,
+    splashRatio: 0.3,
   },
   archer: {
     name: 'Cung Thủ',

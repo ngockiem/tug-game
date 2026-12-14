@@ -17,7 +17,7 @@ export interface BuildSlot {
   purchasedBy?: CommanderId;
   x: number;
   y: number;
-  rect: Phaser.GameObjects.Rectangle;
+  sprite: Phaser.GameObjects.Image;
   building: Building | null;
 }
 
