@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import {
   BUILDING_META,
   BuildingType,
+  FactionId,
   getEffectiveBuildingCost,
   Lane,
   Side,
@@ -198,7 +199,24 @@ export class BuildingSystem {
     if (b.type === 'arena') return b.upgraded ? 'champion_brawler' : 'brawler';
     if (b.type === 'assassin_guild') return b.upgraded ? 'master_assassin' : 'assassin';
     if (b.type === 'mythic_hall') return b.upgraded ? 'hero_spearman' : 'spearman';
-    return 'cannon';
+
+    if (b.type === 'stone_barracks') return b.upgraded ? 'granite_guardian' : 'stone_footman';
+    if (b.type === 'flint_range') return b.upgraded ? 'stone_crossbowman' : 'stone_slinger';
+    if (b.type === 'shale_sanctuary') return b.upgraded ? 'shale_stalker_lv2' : 'shale_stalker';
+    if (b.type === 'grove_altar') return b.upgraded ? 'stone_mage_lv2' : 'stone_mage';
+    if (b.type === 'ape_cavern') return b.upgraded ? 'stone_ape_lv2' : 'stone_ape';
+    if (b.type === 'boulder_foundry') return b.upgraded ? 'boulder_roller_lv2' : 'boulder_roller';
+    if (b.type === 'siege_platform') return b.upgraded ? 'siege_behemoth_lv2' : 'siege_behemoth';
+    if (b.type === 'wargod_citadel') return b.upgraded ? 'stone_wargod_lv2' : 'stone_wargod';
+    return b.upgraded ? 'cannon_lv2' : 'cannon';
+  }
+
+  private getBuildingDisplayScale(textureKey: string, faction: FactionId): number {
+    if (faction === 'HUMAN') return 0.24;
+    if (!this.deps.scene.textures.exists(textureKey)) return 0.24;
+    const frame = this.deps.scene.textures.getFrame(textureKey);
+    const maxDim = Math.max(frame?.width ?? 370, frame?.height ?? 370);
+    return maxDim > 0 ? Math.min(0.6, Math.max(0.06, 92 / maxDim)) : 0.24;
   }
 
   private applyOwnerBaseTint(b: Building) {
@@ -234,6 +252,7 @@ export class BuildingSystem {
     const cmd = this.deps.commanders[ownerId];
     if (!slot.unlocked || slot.building || slot.side !== cmd.side) return false;
     const meta = BUILDING_META[type];
+    if (meta.faction !== cmd.faction) return false;
     if (cmd.castleTier < meta.requiredCastleTier) return false;
 
     const existingCount = this.getOwnerBuildingCount(ownerId, type);
@@ -255,7 +274,12 @@ export class BuildingSystem {
     const container = this.deps.scene.add.container(slot.x, slot.y).setDepth(slot.y);
     const textureKey =
       isUpgraded && meta.upgradedSpriteKey ? meta.upgradedSpriteKey : meta.baseSpriteKey;
-    const sprite = this.deps.scene.add.image(0, -4, textureKey).setScale(0.24);
+    const spriteKeyToUse = this.deps.scene.textures.exists(textureKey)
+      ? textureKey
+      : 'building_barracks';
+    const sprite = this.deps.scene.add
+      .image(0, -4, spriteKeyToUse)
+      .setScale(this.getBuildingDisplayScale(spriteKeyToUse, cmd.faction));
 
     if (cmd.side === 'RIGHT') {
       sprite.setFlipX(true);
@@ -284,6 +308,7 @@ export class BuildingSystem {
     const building: Building = {
       slot,
       side: cmd.side,
+      faction: cmd.faction,
       ownerId,
       type,
       upgraded: isUpgraded,
@@ -310,6 +335,7 @@ export class BuildingSystem {
 
   public researchFireArrows(ownerId: CommanderId): boolean {
     const cmd = this.deps.commanders[ownerId];
+    if (cmd.faction !== 'HUMAN') return false;
     if (!this.hasOwnerBuildingType(ownerId, 'sanctuary')) return false;
     if (cmd.hasFireArrows || cmd.gold < 170) return false;
     cmd.gold -= 170;
@@ -372,8 +398,10 @@ export class BuildingSystem {
     b.upgraded = true;
     b.totalCost += upgradeCost;
 
-    if (meta.upgradedSpriteKey) {
-      b.sprite.setTexture(meta.upgradedSpriteKey);
+    if (meta.upgradedSpriteKey && this.deps.scene.textures.exists(meta.upgradedSpriteKey)) {
+      b.sprite
+        .setTexture(meta.upgradedSpriteKey)
+        .setScale(this.getBuildingDisplayScale(meta.upgradedSpriteKey, b.faction));
     }
     b.sprite.setTint(cmd.side === 'LEFT' ? 0xfff3b0 : 0xff9999);
     b.laneBadge.setText(`${b.lane === 'TOP' ? '▲ TRÊN' : '▼ DƯỚI'} ★`);

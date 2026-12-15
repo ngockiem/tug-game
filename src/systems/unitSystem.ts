@@ -24,6 +24,16 @@ const MELEE_UNIT_TYPES: ReadonlySet<UnitType> = new Set([
   'master_assassin',
   'spearman',
   'hero_spearman',
+  'stone_footman',
+  'granite_guardian',
+  'shale_stalker',
+  'shale_stalker_lv2',
+  'stone_ape',
+  'stone_ape_lv2',
+  'boulder_roller',
+  'boulder_roller_lv2',
+  'stone_wargod',
+  'stone_wargod_lv2',
 ]);
 
 const RANGED_UNIT_TYPES: ReadonlySet<UnitType> = new Set([
@@ -31,6 +41,10 @@ const RANGED_UNIT_TYPES: ReadonlySet<UnitType> = new Set([
   'rifleman',
   'priest',
   'master_priest',
+  'stone_slinger',
+  'stone_crossbowman',
+  'stone_mage',
+  'stone_mage_lv2',
 ]);
 
 const LANE_CORRIDOR_HALF_WIDTH = 86;
@@ -68,11 +82,40 @@ export class UnitSystem {
   }
 
   private isAssassinType(type: UnitType): boolean {
+    return (
+      type === 'assassin' ||
+      type === 'master_assassin' ||
+      type === 'shale_stalker' ||
+      type === 'shale_stalker_lv2'
+    );
+  }
+
+  private canUnitStealth(type: UnitType): boolean {
     return type === 'assassin' || type === 'master_assassin';
+  }
+
+  private isShaleStalkerType(type: UnitType): boolean {
+    return type === 'shale_stalker' || type === 'shale_stalker_lv2';
   }
 
   private isPriestType(type: UnitType): boolean {
     return type === 'priest' || type === 'master_priest';
+  }
+
+  private isStoneMageType(type: UnitType): boolean {
+    return type === 'stone_mage' || type === 'stone_mage_lv2';
+  }
+
+  private isStoneApeType(type: UnitType): boolean {
+    return type === 'stone_ape' || type === 'stone_ape_lv2';
+  }
+
+  private isBoulderRollerType(type: UnitType): boolean {
+    return type === 'boulder_roller' || type === 'boulder_roller_lv2';
+  }
+
+  private isWargodType(type: UnitType): boolean {
+    return type === 'stone_wargod' || type === 'stone_wargod_lv2';
   }
 
   private isCavalryType(type: UnitType): boolean {
@@ -83,8 +126,26 @@ export class UnitSystem {
     return type === 'brawler' || type === 'champion_brawler';
   }
 
+  private isStunImmuneType(type: UnitType): boolean {
+    return this.isBrawlerType(type) || this.isBoulderRollerType(type);
+  }
+
   private isCommanderType(type: UnitType): boolean {
-    return type === 'spearman' || type === 'hero_spearman';
+    return (
+      type === 'spearman' ||
+      type === 'hero_spearman' ||
+      type === 'stone_wargod' ||
+      type === 'stone_wargod_lv2'
+    );
+  }
+
+  private isSiegeTarget(type: UnitType): boolean {
+    return (
+      type === 'cannon' ||
+      type === 'cannon_lv2' ||
+      type === 'siege_behemoth' ||
+      type === 'siege_behemoth_lv2'
+    );
   }
 
   private unitHasActiveTrueSight(u: Unit): boolean {
@@ -146,6 +207,59 @@ export class UnitSystem {
     }
   }
 
+  private getUnitDisplayScale(type: UnitType): number {
+    const cfg = UNIT_STATS[type];
+    if (!cfg.isSheet3x4) return cfg.scale;
+    if (!this.deps.scene.textures.exists(cfg.animKey)) return cfg.scale;
+    const frame = this.deps.scene.textures.getFrame(cfg.animKey, 0);
+    const frameH = frame?.height ?? 240;
+    return frameH > 0 ? cfg.scale * (240 / Math.max(32, frameH)) : cfg.scale;
+  }
+
+  private setUnitPoseFrame(
+    u: Unit,
+    pose: 'walk_0' | 'skill_0' | 'skill_1' | 'taunt' | 'death_0'
+  ) {
+    const cfg = UNIT_STATS[u.type];
+    if (cfg.isSheet3x4) {
+      if (!this.deps.scene.textures.exists(cfg.animKey)) return;
+      const idx =
+        pose === 'walk_0'
+          ? 0
+          : pose === 'skill_0'
+            ? 8
+            : pose === 'skill_1'
+              ? 9
+              : pose === 'taunt'
+                ? 10
+                : 11;
+      u.sprite.setTexture(cfg.animKey, idx);
+      return;
+    }
+    const suffix = pose === 'taunt' ? 'skill_0' : pose;
+    const texKey = `${cfg.animKey}_${suffix}`;
+    if (this.deps.scene.textures.exists(texKey)) {
+      u.sprite.setTexture(texKey);
+    }
+  }
+
+  private playUnitAnim(u: Unit, kind: 'walk' | 'attack') {
+    const animName = `${UNIT_STATS[u.type].animKey}_${kind}`;
+    if (this.deps.scene.anims.exists(animName)) {
+      u.sprite.play(animName);
+    }
+  }
+
+  private applyOwnerUnitTint(sprite: Phaser.GameObjects.Sprite, ownerId: CommanderId, side: Side) {
+    if (ownerId === 'ALLY_BOT') {
+      sprite.setTint(0xd9f99d);
+    } else if (side === 'RIGHT') {
+      sprite.setTint(ownerId === 'ENEMY_BOT_1' ? 0xffcccc : 0xfecdd3);
+    } else {
+      sprite.clearTint();
+    }
+  }
+
   public spawnUnitFromBuilding(b: Building) {
     const type = this.deps.getUnitTypeForBuilding(b);
     const cfg = UNIT_STATS[type];
@@ -153,17 +267,25 @@ export class UnitSystem {
     const startX = b.slot.x;
     const startY = b.slot.y + 22;
 
+    const initialTex = cfg.isSheet3x4
+      ? this.deps.scene.textures.exists(cfg.animKey)
+        ? cfg.animKey
+        : 'footman_walk_0'
+      : `${cfg.animKey}_walk_0`;
+    const initialFrame = cfg.isSheet3x4 && this.deps.scene.textures.exists(cfg.animKey) ? 0 : undefined;
+
     const sprite = this.deps.scene.add
-      .sprite(startX, startY, `${cfg.animKey}_walk_0`)
-      .setScale(cfg.scale)
+      .sprite(startX, startY, initialTex, initialFrame)
+      .setScale(this.getUnitDisplayScale(type))
       .setOrigin(0.5, 0.85);
-    if (b.ownerId === 'ALLY_BOT') {
-      sprite.setTint(0xd9f99d);
-    } else if (b.side === 'RIGHT') {
+    if (b.side === 'RIGHT') {
       sprite.setFlipX(true);
-      sprite.setTint(b.ownerId === 'ENEMY_BOT_1' ? 0xffcccc : 0xfecdd3);
     }
-    sprite.play(`${cfg.animKey}_walk`);
+    this.applyOwnerUnitTint(sprite, b.ownerId, b.side);
+    const walkAnim = `${cfg.animKey}_walk`;
+    if (this.deps.scene.anims.exists(walkAnim)) {
+      sprite.play(walkAnim);
+    }
 
     const hpBg = this.deps.scene.add.rectangle(startX, startY - cfg.hpBarOffsetY, 38, 5, 0x000000);
     const hpBar = this.deps.scene.add.rectangle(
@@ -186,22 +308,25 @@ export class UnitSystem {
     const unitHasFireArrows = b.type === 'archery' && Boolean(ownerCmd?.hasFireArrows);
     const rangeOffset = cfg.range > 100 ? Phaser.Math.Between(-20, 12) : 0;
     const isPriest = this.isPriestType(type);
+    const isStoneMage = this.isStoneMageType(type);
     const isCommander = this.isCommanderType(type);
 
     this.units.push({
       type,
+      faction: cfg.faction,
       side: b.side,
       ownerId: b.ownerId,
       lane: b.lane,
       canDisarm: type === 'master_priest' || (isPriest && b.upgraded),
       hasFireArrows: unitHasFireArrows,
-      hasTrueSight: isPriest || isCommander,
+      hasTrueSight: isPriest || isStoneMage || isCommander,
       trueSightTimer: 0,
-      trueSightRadius: isPriest
-        ? getUnitEffectiveRange(type, rangeOffset)
-        : type === 'hero_spearman'
-          ? 280
-          : 240,
+      trueSightRadius:
+        isPriest || isStoneMage
+          ? getUnitEffectiveRange(type, rangeOffset)
+          : type === 'hero_spearman' || type === 'stone_wargod_lv2'
+            ? 285
+            : 245,
       noEnemyWalkTimer: 0,
       isStealthed: false,
       laneOffsetY: Phaser.Math.Between(-30, 30),
@@ -221,7 +346,12 @@ export class UnitSystem {
       disarmCooldownTimer: 2.0,
       chargeCooldownTimer: 1.5,
       tossCooldownTimer: 3.0,
+      pounceCooldownTimer: 1.5,
+      phaseDashCooldownTimer: 0,
+      waveCooldownTimer: 2.0,
+      hitCounter: 0,
       isCastingDisarm: false,
+      isCastingSkill: false,
       isCharging: false,
       isBeingThrown: false,
       isTossingAlly: false,
@@ -234,10 +364,22 @@ export class UnitSystem {
       assassinPlan: 'NONE',
       assassinPlanLane: null,
       assassinPlanTimer: 0,
+      retreatCooldownTimer: 0,
+      dashResetReady: false,
       rerouteLane: null,
       laneSwitchCooldown: 0,
       disarmedTimer: 0,
       stunnedTimer: 0,
+      slowTimer: 0,
+      evasionBuffTimer: 0,
+      armorBuffTimer: 0,
+      armorBuffAmount: 0,
+      armorBuffRegenPerSec: 0,
+      apeArmorBuffTimer: 0,
+      apeArmorBuffAmount: 0,
+      petrifyTimer: 0,
+      petrifyHealPerSec: 0,
+      petrifyCooldownTimer: 0,
       damageBoostTimer: 0,
       lastHitSide: null,
       lastHitOwnerId: null,
@@ -265,7 +407,7 @@ export class UnitSystem {
   }
 
   public updateStealthState(u: Unit, dt: number, isMoving: boolean) {
-    if (!this.isAssassinType(u.type) || u.state === 'DEAD') return;
+    if (!this.canUnitStealth(u.type) || u.state === 'DEAD') return;
 
     const stealthDelay = u.type === 'master_assassin' ? 1.0 : 2.0;
 
@@ -290,7 +432,7 @@ export class UnitSystem {
       if (u.noEnemyWalkTimer >= stealthDelay && !u.isStealthed && !u.isEnteringStealth) {
         u.isEnteringStealth = true;
         u.sprite.stop();
-        u.sprite.setTexture(`${u.type}_skill_0`);
+        this.setUnitPoseFrame(u, 'skill_0');
         u.statusText.setText('💨 Ẩn thân...');
         this.deps.scene.time.delayedCall(200, () => {
           if (u.state === 'DEAD' || !u.isEnteringStealth) return;
@@ -299,8 +441,13 @@ export class UnitSystem {
           u.sprite.setAlpha(0.6);
           u.statusText.setText('👻 Tàng hình');
           this.playSmokePuffVfx(u.x, u.y - 20);
-          if (u.state === 'WALK' && u.ambushPoseTimer <= 0 && u.stunnedTimer <= 0) {
-            u.sprite.play(`${UNIT_STATS[u.type].animKey}_walk`);
+          if (
+            u.state === 'WALK' &&
+            u.ambushPoseTimer <= 0 &&
+            u.stunnedTimer <= 0 &&
+            !u.isCastingSkill
+          ) {
+            this.playUnitAnim(u, 'walk');
           }
         });
       }
@@ -310,7 +457,7 @@ export class UnitSystem {
   }
 
   private applyStun(target: Unit, duration: number) {
-    if (this.isBrawlerType(target.type) || target.state === 'DEAD') return;
+    if (this.isStunImmuneType(target.type) || target.state === 'DEAD') return;
     target.stunnedTimer = Math.max(target.stunnedTimer, duration);
   }
 
@@ -370,7 +517,10 @@ export class UnitSystem {
   }
 
   private getEffectiveMoveSpeed(u: Unit): number {
-    const spd = u.speed;
+    let spd = u.speed;
+    if (u.slowTimer > 0) {
+      spd *= 0.55;
+    }
     const tier = this.deps.getSideCastleTier(u.side);
     if (isInBaseZone(u.side, u.x)) {
       const baseBoost = 1.25 + (tier - 1) * 0.15;
@@ -646,7 +796,7 @@ export class UnitSystem {
           const d = Math.hypot(enemy.x - destX, enemy.y - destY);
           if (d <= stunRadius) {
             this.applyStun(enemy, isLv2 ? 1.25 : 1.05);
-            const isSiegeVehicle = enemy.type === 'cannon';
+            const isSiegeVehicle = this.isSiegeTarget(enemy.type);
             const impactDmg = isSiegeVehicle
               ? Math.round(brawler.damage * 1.85)
               : Math.round(brawler.damage * 1.15);
@@ -712,15 +862,60 @@ export class UnitSystem {
       u.disarmCooldownTimer = Math.max(0, u.disarmCooldownTimer - dt);
       u.chargeCooldownTimer = Math.max(0, u.chargeCooldownTimer - dt);
       u.tossCooldownTimer = Math.max(0, u.tossCooldownTimer - dt);
+      u.pounceCooldownTimer = Math.max(0, u.pounceCooldownTimer - dt);
+      u.phaseDashCooldownTimer = Math.max(0, u.phaseDashCooldownTimer - dt);
+      u.waveCooldownTimer = Math.max(0, u.waveCooldownTimer - dt);
+      u.petrifyCooldownTimer = Math.max(0, u.petrifyCooldownTimer - dt);
       u.trueSightTimer = Math.max(0, u.trueSightTimer - dt);
       u.damageBoostTimer = Math.max(0, u.damageBoostTimer - dt);
+      u.slowTimer = Math.max(0, u.slowTimer - dt);
+      u.evasionBuffTimer = Math.max(0, u.evasionBuffTimer - dt);
+      u.armorBuffTimer = Math.max(0, u.armorBuffTimer - dt);
+      if (u.armorBuffTimer > 0 && u.armorBuffRegenPerSec > 0) {
+        u.hp = Math.min(u.maxHp, u.hp + u.armorBuffRegenPerSec * dt);
+        u.hpBar.width = 38 * (u.hp / u.maxHp);
+      } else if (u.armorBuffTimer === 0) {
+        u.armorBuffAmount = 0;
+        u.armorBuffRegenPerSec = 0;
+      }
+      u.apeArmorBuffTimer = Math.max(0, u.apeArmorBuffTimer - dt);
+      if (u.apeArmorBuffTimer === 0) {
+        u.apeArmorBuffAmount = 0;
+      }
 
       const wasAmbushPose = u.ambushPoseTimer > 0;
       u.ambushPoseTimer = Math.max(0, u.ambushPoseTimer - dt);
       u.assassinPlanTimer = Math.max(0, u.assassinPlanTimer - dt);
+      u.retreatCooldownTimer = Math.max(0, u.retreatCooldownTimer - dt);
       u.laneSwitchCooldown = Math.max(0, u.laneSwitchCooldown - dt);
 
       if (u.isBeingThrown) continue;
+
+      if (u.petrifyTimer > 0) {
+        const healStepDt = Math.min(dt, u.petrifyTimer);
+        if (u.petrifyHealPerSec > 0) {
+          u.hp = Math.min(u.maxHp, u.hp + u.petrifyHealPerSec * healStepDt);
+          u.hpBar.width = 38 * (u.hp / u.maxHp);
+        }
+        u.petrifyTimer = Math.max(0, u.petrifyTimer - dt);
+        u.sprite.stop();
+        this.setUnitPoseFrame(u, 'taunt');
+        u.sprite.setTint(0x94a3b8);
+        u.statusText.setText(`🪨 Hóa đá ${u.petrifyTimer.toFixed(1)}s`);
+        if (u.petrifyTimer === 0) {
+          u.petrifyHealPerSec = 0;
+          if (this.isStoneApeType(u.type)) {
+            u.pounceCooldownTimer = 0;
+          }
+          if (u.state === 'CAST' && !u.isCastingSkill) {
+            u.state = 'WALK';
+          }
+          this.applyOwnerUnitTint(u.sprite, u.ownerId, u.side);
+          u.statusText.setText('');
+          this.playUnitAnim(u, u.state === 'ATTACK' ? 'attack' : 'walk');
+        }
+        continue;
+      }
 
       if (
         wasAmbushPose &&
@@ -728,21 +923,38 @@ export class UnitSystem {
         !u.isEnteringStealth &&
         u.stunnedTimer <= 0 &&
         !u.isCastingDisarm &&
+        !u.isCastingSkill &&
         !u.isCharging &&
         !u.isTossingAlly
       ) {
-        u.sprite.play(`${cfg.animKey}_${u.state === 'ATTACK' ? 'attack' : 'walk'}`);
+        this.playUnitAnim(u, u.state === 'ATTACK' ? 'attack' : 'walk');
       }
 
-      if (u.stunnedTimer > 0 && !this.isBrawlerType(u.type)) {
+      if (u.stunnedTimer > 0 && !this.isStunImmuneType(u.type)) {
         u.stunnedTimer = Math.max(0, u.stunnedTimer - dt);
         u.isAiming = false;
         u.aimTimer = 0;
         u.aimTarget = null;
         this.breakStealth(u);
-        u.sprite.stop();
-        u.statusText.setText('💫 Choáng');
-        continue;
+        if (u.stunnedTimer > 0) {
+          u.sprite.stop();
+          u.statusText.setText('💫 Choáng');
+          continue;
+        }
+        u.ambushPoseTimer = 0;
+        if (u.statusText.text === '💫 Choáng') {
+          u.statusText.setText('');
+        }
+        if (
+          u.state === 'CAST' &&
+          !u.isCastingDisarm &&
+          !u.isCastingSkill &&
+          !u.isCharging &&
+          !u.isTossingAlly &&
+          !u.isBeingThrown
+        ) {
+          u.state = 'WALK';
+        }
       }
 
       if (u.disarmedTimer > 0) {
@@ -753,6 +965,7 @@ export class UnitSystem {
         if (!u.isStealthed && !u.isEnteringStealth) u.statusText.setText('🚫 Cấm đánh');
       } else if (
         !u.isCastingDisarm &&
+        !u.isCastingSkill &&
         !u.isCharging &&
         !u.isTossingAlly &&
         !u.isAiming &&
@@ -766,13 +979,19 @@ export class UnitSystem {
               ? '🥷 Rút lui!'
               : u.rerouteLane
                 ? '🛡️ Đảo đường!'
-                : u.damageBoostTimer > 0
-                  ? '🔥 +10% DMG'
-                  : ''
+                : u.armorBuffTimer > 0 || u.apeArmorBuffTimer > 0
+                  ? `🛡️ +${(u.armorBuffTimer > 0 ? u.armorBuffAmount : 0) + (u.apeArmorBuffTimer > 0 ? u.apeArmorBuffAmount : 0)}Giáp${u.armorBuffTimer > 0 && u.armorBuffRegenPerSec > 0 ? ` +${u.armorBuffRegenPerSec}/s` : ''}`
+                  : u.evasionBuffTimer > 0
+                    ? '💨 +20% Né'
+                    : u.slowTimer > 0
+                      ? '🪨 Làm chậm'
+                      : u.damageBoostTimer > 0
+                        ? '🔥 +10% DMG'
+                        : ''
         );
       }
 
-      if (u.isCastingDisarm || u.isCharging || u.isTossingAlly) continue;
+      if (u.isCastingDisarm || u.isCastingSkill || u.isCharging || u.isTossingAlly) continue;
 
       if (u.isAiming) {
         u.aimTimer -= dt;
@@ -800,7 +1019,7 @@ export class UnitSystem {
           }
           u.state = 'ATTACK';
           if (u.ambushPoseTimer <= 0) {
-            u.sprite.play(`${cfg.animKey}_attack`);
+            this.playUnitAnim(u, 'attack');
           }
         }
         continue;
@@ -810,22 +1029,31 @@ export class UnitSystem {
 
       if (this.tryCavalryCharge(u)) continue;
       if (this.tryBrawlerThrowMeleeAlly(u)) continue;
+      if (this.tryShalePhaseDash(u)) continue;
+      if (this.tryShaleDashStab(u)) continue;
+      if (this.tryStoneApePounce(u)) continue;
+      if (this.tryBoulderRoll(u)) continue;
+      if (this.tryWargodUppercut(u)) continue;
 
       if (this.isPriestType(u.type) && u.disarmedTimer <= 0) {
         if (u.healCooldownTimer <= 0) {
-          const ally = this.units.find(
-            (o) =>
-              o !== u &&
-              o.state !== 'DEAD' &&
-              o.side === u.side &&
-              o.hp < o.maxHp * 0.7 &&
-              Math.hypot(o.x - u.x, o.y - u.y) <= getUnitEffectiveRange(u.type, u.rangeOffset)
-          );
+          const range = getUnitEffectiveRange(u.type, u.rangeOffset);
+          const ally = this.units
+            .filter(
+              (o) =>
+                o !== u &&
+                o.state !== 'DEAD' &&
+                o.side === u.side &&
+                o.hp < o.maxHp * 0.78 &&
+                Math.hypot(o.x - u.x, o.y - u.y) <= range
+            )
+            .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
           if (ally) {
-            u.healCooldownTimer = u.type === 'master_priest' ? 2.4 : 3.0;
+            const healRatio = u.type === 'master_priest' ? 2 / 3 : 1 / 4;
+            u.healCooldownTimer = 25.0;
             u.state = 'ATTACK';
-            u.sprite.play(`${cfg.animKey}_attack`);
-            ally.hp = Math.min(ally.maxHp, ally.hp + Math.round(ally.maxHp * (2 / 3)));
+            this.playUnitAnim(u, 'attack');
+            ally.hp = Math.min(ally.maxHp, ally.hp + Math.round(ally.maxHp * healRatio));
             ally.hpBar.width = 38 * (ally.hp / ally.maxHp);
             this.playVfx('vfx_holy', ally.x, ally.y - 22, 0.22);
             continue;
@@ -833,13 +1061,17 @@ export class UnitSystem {
         }
 
         if (u.canDisarm && u.disarmCooldownTimer <= 0) {
-          const aoeRadius = (u.type === 'master_priest' ? 1.4 : 1.2) * TILE_SIZE;
+          const aoeRadius = (u.type === 'master_priest' ? (1.4 * 2) / 3 : 1.2) * TILE_SIZE;
           const cluster = this.findEnemyCluster(u, aoeRadius);
           if (cluster) {
             this.castDisarm(u, cluster.x, cluster.y, aoeRadius);
             continue;
           }
         }
+      }
+
+      if (this.isStoneMageType(u.type) && u.disarmedTimer <= 0) {
+        if (this.tryStoneMageSkills(u)) continue;
       }
 
       const target = this.pickTarget(u);
@@ -868,12 +1100,19 @@ export class UnitSystem {
         const justEnteredAttack = u.state !== 'ATTACK';
         if (justEnteredAttack) {
           u.state = 'ATTACK';
-          if (u.ambushPoseTimer <= 0) {
-            u.sprite.play(`${cfg.animKey}_attack`);
-          }
-          if (u.type === 'rifleman' && u.cooldownTimer <= 0) {
+          if ((u.type === 'rifleman' || u.type === 'stone_crossbowman') && u.cooldownTimer <= 0) {
             u.cooldownTimer = 0.2;
           }
+        }
+        const expectedAttackAnim = `${cfg.animKey}_attack`;
+        if (
+          u.ambushPoseTimer <= 0 &&
+          !u.isEnteringStealth &&
+          (justEnteredAttack ||
+            !u.sprite.anims.isPlaying ||
+            u.sprite.anims.currentAnim?.key !== expectedAttackAnim)
+        ) {
+          this.playUnitAnim(u, 'attack');
         }
         if (u.cooldownTimer <= 0) {
           if (u.type === 'rifleman' && Phaser.Math.FloatBetween(0, 1) < 0.28) {
@@ -882,7 +1121,7 @@ export class UnitSystem {
             u.aimTarget = target.obj;
             u.state = 'CAST';
             u.sprite.stop();
-            u.sprite.setTexture('rifleman_skill_0');
+            this.setUnitPoseFrame(u, 'skill_0');
             u.statusText.setText('🎯 Ngắm 1.1s');
             this.playScopeGlintVfx(u.x + (target.x < u.x ? -12 : 12), u.y - 32);
             continue;
@@ -891,11 +1130,19 @@ export class UnitSystem {
           this.performAttack(u, target.obj, target.x, target.y);
         }
       } else {
-        if (u.state !== 'WALK') {
+        const justEnteredWalk = u.state !== 'WALK';
+        if (justEnteredWalk) {
           u.state = 'WALK';
-          if (!u.isEnteringStealth && u.ambushPoseTimer <= 0) {
-            u.sprite.play(`${cfg.animKey}_walk`);
-          }
+        }
+        const expectedWalkAnim = `${cfg.animKey}_walk`;
+        if (
+          !u.isEnteringStealth &&
+          u.ambushPoseTimer <= 0 &&
+          (justEnteredWalk ||
+            !u.sprite.anims.isPlaying ||
+            u.sprite.anims.currentAnim?.key !== expectedWalkAnim)
+        ) {
+          this.playUnitAnim(u, 'walk');
         }
         const prevX = u.x;
         this.updateStealthState(u, dt, true);
@@ -1311,7 +1558,7 @@ export class UnitSystem {
         if (o.side === enemySide) {
           const distToO = Math.hypot(o.x - me.x, o.y - me.y);
           const isWeakOrRanged =
-            RANGED_UNIT_TYPES.has(o.type) || o.type === 'cannon' || o.hp <= 150;
+            RANGED_UNIT_TYPES.has(o.type) || this.isSiegeTarget(o.type) || o.hp <= 150;
           if (isWeakOrRanged && this.canSideSeeUnit(me.side, o)) {
             if (distToO <= 220) hasCloseRangedAmbush = true;
             if (distToO <= 125) hasCloseMeleeWeakTarget = true;
@@ -1319,7 +1566,7 @@ export class UnitSystem {
 
           if (o.lane === otherLane) {
             otherLaneEnemies++;
-            if (RANGED_UNIT_TYPES.has(o.type) || o.type === 'cannon') {
+            if (RANGED_UNIT_TYPES.has(o.type) || this.isSiegeTarget(o.type)) {
               otherLaneWeakTargets++;
             }
           }
@@ -1356,7 +1603,10 @@ export class UnitSystem {
         const reachedSafeMid =
           me.side === 'LEFT' ? me.x <= WORLD_WIDTH * 0.45 : me.x >= WORLD_WIDTH * 0.55;
         const enemiesWithin260 = this.countUnitsNearPoint(enemySide, me.x, me.y, 260);
-        const stealthReady = me.isStealthed && enemiesWithin260 <= 1 && me.assassinPlanTimer <= 0;
+        const stealthReady =
+          (me.isStealthed || !this.canUnitStealth(me.type)) &&
+          enemiesWithin260 <= 1 &&
+          me.assassinPlanTimer <= 0;
         const regroupedWithAllies = alliesNearMe >= 2 && me.assassinPlanTimer <= 0;
         if (!stealthReady && !regroupedWithAllies && !reachedSafeMid) {
           me.isRetreating = true;
@@ -1365,6 +1615,7 @@ export class UnitSystem {
         me.assassinPlan = 'NONE';
         me.assassinPlanLane = null;
         me.isRetreating = false;
+        me.retreatCooldownTimer = 4.0;
       }
 
       // Kịch bản 2: Đang vòng qua cửa căn cứ địch sang lane kia đánh từ phía sau
@@ -1381,7 +1632,7 @@ export class UnitSystem {
           (enemyCanSeeMe && enemiesWithin170 >= 3 && !hasCloseMeleeWeakTarget) ||
           me.assassinPlanTimer <= 0
         ) {
-          if (!inOwnDefensiveHalf) {
+          if (inEnemyDeep && me.retreatCooldownTimer <= 0) {
             me.assassinPlan = 'RETREAT_LANE';
             me.assassinPlanLane = me.lane;
             me.assassinPlanTimer = 2.0;
@@ -1402,12 +1653,13 @@ export class UnitSystem {
         me.isStealthed && !enemyCanSeeMe && hasCloseRangedAmbush && enemiesWithin170 <= 4;
       const engagedWeakRanged = hasCloseMeleeWeakTarget && enemiesWithin170 <= 3;
 
+      // Chỉ rút lui khi đã lọt sâu vào phần sân căn cứ địch mà bị áp đảo quân số (tránh lỗi chạy tới giữa đường rồi quay đầu liên tục)
       const enemyTooCrowded =
-        !inOwnDefensiveHalf &&
+        inEnemyDeep &&
+        me.retreatCooldownTimer <= 0 &&
         !stealthedAmbushReady &&
         !engagedWeakRanged &&
         ((enemyCanSeeMe &&
-          inEnemyDeep &&
           ((enemiesNearMe >= 3 && enemiesNearMe >= alliesNearMe + 2) ||
             (enemyDeepCount >= 5 && alliesDeepCount <= 2))) ||
           (enemyCanSeeMe && enemiesNearMe >= 4 && alliesNearMe <= 1) ||
@@ -1580,7 +1832,7 @@ export class UnitSystem {
           const canAmbushWeak =
             me.isStealthed &&
             !this.canSideSeeUnit(enemySide, me) &&
-            (RANGED_UNIT_TYPES.has(o.type) || o.type === 'cannon') &&
+            (RANGED_UNIT_TYPES.has(o.type) || this.isSiegeTarget(o.type)) &&
             d <= 260 &&
             defendersAroundTarget <= 4;
           if (!canAmbushWeak && defendersAroundTarget >= 4 && alliesAroundTarget <= 1) {
@@ -1593,21 +1845,32 @@ export class UnitSystem {
 
       if (isAssassin) {
         const oCfg = UNIT_STATS[o.type];
+        const isShale = this.isShaleStalkerType(me.type);
+        const hpRatio = o.maxHp > 0 ? o.hp / o.maxHp : 1;
+        const isWeakMelee =
+          isShale &&
+          MELEE_UNIT_TYPES.has(o.type) &&
+          (hpRatio <= 0.4 || o.hp <= me.damage * 2.2);
+
         let weaknessBonus = 0;
         if (RANGED_UNIT_TYPES.has(o.type)) {
           weaknessBonus += 540;
-        } else if (o.type === 'cannon') {
+        } else if (this.isSiegeTarget(o.type)) {
           weaknessBonus += 400;
         }
 
-        if (oCfg.armorType === 'UNARMORED') {
-          weaknessBonus += 260;
-        } else if (oCfg.armorType === 'LIGHT') {
-          weaknessBonus += 140;
-        } else if (oCfg.armorType === 'HEAVY') {
-          weaknessBonus -= 380;
-        } else if (oCfg.armorType === 'SIEGE' && o.type !== 'cannon') {
-          weaknessBonus -= 260;
+        if (isWeakMelee) {
+          weaknessBonus += hpRatio <= 0.25 || o.hp <= me.damage ? 560 : 380;
+        } else {
+          if (oCfg.armorType === 'UNARMORED') {
+            weaknessBonus += 260;
+          } else if (oCfg.armorType === 'LIGHT') {
+            weaknessBonus += 140;
+          } else if (oCfg.armorType === 'HEAVY') {
+            weaknessBonus -= 380;
+          } else if (oCfg.armorType === 'SIEGE' && !this.isSiegeTarget(o.type)) {
+            weaknessBonus -= 260;
+          }
         }
 
         weaknessBonus += Math.max(0, (420 - o.hp) * 0.65);
@@ -1694,11 +1957,13 @@ export class UnitSystem {
             me.isRetreating = false;
             return null;
           }
-          if (!inOwnDefensiveHalf) {
+          if (!inOwnDefensiveHalf && me.retreatCooldownTimer <= 0 && distToTower <= fallbackTower.attackRange + 95) {
             me.assassinPlan = 'RETREAT_LANE';
             me.assassinPlanLane = me.lane;
             me.assassinPlanTimer = 1.6;
             me.isRetreating = true;
+          } else {
+            me.isRetreating = false;
           }
           return null;
         }
@@ -1815,13 +2080,14 @@ export class UnitSystem {
   private castDisarm(priest: Unit, tx: number, ty: number, radius: number) {
     const isLv2 = priest.type === 'master_priest';
     const animKey = UNIT_STATS[priest.type].animKey;
+    const castTimeMs = isLv2 ? 1100 : 1000;
 
     priest.isCastingDisarm = true;
-    priest.disarmCooldownTimer = isLv2 ? 9.5 : 11.0;
+    priest.disarmCooldownTimer = isLv2 ? 40.0 : 11.0;
     priest.state = 'CAST';
     priest.sprite.stop();
     priest.sprite.setTexture(`${animKey}_skill_0`);
-    priest.statusText.setText('✨ Niệm chú...');
+    priest.statusText.setText(isLv2 ? '✨ Niệm chú 1.1s...' : '✨ Niệm chú...');
 
     const ring = this.deps.scene.add
       .circle(tx, ty, radius, 0x9f7aea, 0.14)
@@ -1837,11 +2103,11 @@ export class UnitSystem {
       scaleX: 0.2,
       scaleY: 0.2,
       alpha: 0.9,
-      duration: 980,
+      duration: castTimeMs - 20,
       ease: 'Quad.easeIn',
     });
 
-    this.deps.scene.time.delayedCall(1000, () => {
+    this.deps.scene.time.delayedCall(castTimeMs, () => {
       if (priest.state !== 'DEAD') {
         priest.sprite.setTexture(`${animKey}_skill_1`);
       }
@@ -1872,7 +2138,7 @@ export class UnitSystem {
       }
     });
 
-    this.deps.scene.time.delayedCall(2000, () => {
+    this.deps.scene.time.delayedCall(isLv2 ? castTimeMs + 350 : 2000, () => {
       if (priest.state !== 'DEAD') {
         priest.isCastingDisarm = false;
         priest.state = 'WALK';
@@ -1953,9 +2219,9 @@ export class UnitSystem {
     }
 
     if (wasStealthed) {
-      if (u.type === 'assassin') {
+      if (u.type === 'assassin' || u.type === 'shale_stalker') {
         baseAttackDmg *= isTargetRangedUnit ? 2.2 : 1.8;
-      } else if (u.type === 'master_assassin') {
+      } else if (u.type === 'master_assassin' || u.type === 'shale_stalker_lv2') {
         baseAttackDmg *= isTargetRangedUnit ? 3.0 : 2.0;
       }
       this.breakStealth(u);
@@ -1971,11 +2237,72 @@ export class UnitSystem {
         splashRatio = 0.1;
       }
       const facingLeft = tx < u.x;
-      const sx = u.type === 'rifleman' ? u.x + (facingLeft ? -16 : 16) : u.x;
+      const sx =
+        u.type === 'rifleman' || u.type === 'stone_crossbowman'
+          ? u.x + (facingLeft ? -16 : 16)
+          : u.x;
       const sy = u.type === 'rifleman' ? u.y - 25 : u.y - 28;
       if (u.type === 'rifleman') {
         this.playMuzzleFlashVfx(sx, sy, facingLeft ? -1 : 1, false);
       }
+
+      if (u.type === 'siege_behemoth_lv2') {
+        u.hitCounter++;
+        const isTwinSalvo = u.hitCounter % 3 === 0;
+        if (isTwinSalvo) {
+          u.ambushPoseTimer = 0.36;
+          u.sprite.stop();
+          this.setUnitPoseFrame(u, 'skill_1');
+          u.statusText.setText('🔥 Pháo Dung Nham!');
+          this.deps.scene.time.delayedCall(380, () => {
+            if (u.state !== 'DEAD' && u.statusText.text === '🔥 Pháo Dung Nham!') {
+              u.statusText.setText('');
+            }
+          });
+          this.fireParabolic(
+            sx,
+            sy - 10,
+            tx,
+            ty,
+            u.side,
+            u.side,
+            u.ownerId,
+            u.type,
+            baseAttackDmg * 0.55,
+            'proj_siege_magma_boulder',
+            (cfg.arcHeight ?? 85) + 12,
+            cfg.projectileDuration ?? 500,
+            splashR + 12,
+            splashRatio,
+            false,
+            false
+          );
+          this.deps.scene.time.delayedCall(120, () => {
+            if (u.state === 'DEAD') return;
+            const offsetDir = u.side === 'LEFT' ? 28 : -28;
+            this.fireParabolic(
+              sx,
+              sy - 12,
+              tx + offsetDir,
+              ty + Phaser.Math.Between(-16, 16),
+              u.side,
+              u.side,
+              u.ownerId,
+              u.type,
+              baseAttackDmg * 0.55,
+              'proj_siege_magma_boulder',
+              (cfg.arcHeight ?? 85) + 18,
+              (cfg.projectileDuration ?? 500) + 40,
+              splashR + 12,
+              splashRatio,
+              false,
+              false
+            );
+          });
+          return;
+        }
+      }
+
       this.fireParabolic(
         sx,
         sy,
@@ -1994,15 +2321,77 @@ export class UnitSystem {
         false,
         useFireArrows
       );
+
+      if (u.type === 'stone_crossbowman' && Phaser.Math.FloatBetween(0, 1) < 0.28) {
+        u.ambushPoseTimer = 0.25;
+        u.sprite.stop();
+        this.setUnitPoseFrame(u, 'skill_1');
+        this.deps.scene.time.delayedCall(145, () => {
+          if (u.state === 'DEAD') return;
+          const pos = this.isAimTargetValid(u, target) ? this.getTargetPosition(target) : { x: tx, y: ty };
+          this.fireParabolic(
+            u.x + (pos.x < u.x ? -14 : 14),
+            u.y - 24,
+            pos.x,
+            pos.y,
+            u.side,
+            u.side,
+            u.ownerId,
+            u.type,
+            baseAttackDmg,
+            proj,
+            cfg.arcHeight ?? 8,
+            cfg.projectileDuration ?? 210,
+            splashR,
+            splashRatio,
+            false,
+            false
+          );
+        });
+      }
       return;
     }
 
-    this.applyHit(u.side, u.ownerId, u.type, target, baseAttackDmg, false);
+    u.hitCounter++;
+    const isGuardianStun =
+      u.type === 'granite_guardian' && Phaser.Math.FloatBetween(0, 1) < 0.15;
+    const hitDmg = isGuardianStun ? Math.round(baseAttackDmg * 1.3) : baseAttackDmg;
+
+    this.applyHit(u.side, u.ownerId, u.type, target, hitDmg, false, u);
+
+    if (u.type === 'stone_footman') {
+      this.playStoneFx('fx_cleave_cyan', tx, ty - 20, {
+        targetSize: 40,
+        alpha: 0.36,
+        duration: 140,
+        flipX: tx < u.x,
+        depth: u.y + 4,
+      });
+    } else if (isGuardianStun) {
+      u.ambushPoseTimer = 0.25;
+      u.sprite.stop();
+      this.setUnitPoseFrame(u, 'skill_1');
+      if ('state' in target && 'laneOffsetY' in target && target.state !== 'DEAD') {
+        this.applyStun(target, 0.2);
+      }
+      this.playStoneFx('fx_slam_amber', tx, ty - 16, {
+        targetSize: 78,
+        alpha: 0.88,
+        duration: 240,
+        depth: 1320,
+      });
+      this.playStoneFx('fx_stun_shockwave', tx, ty - 10, {
+        targetSize: 82,
+        alpha: 0.72,
+        duration: 260,
+        depth: 1315,
+      });
+    }
 
     if (wasStealthed && this.isAssassinType(u.type)) {
       u.ambushPoseTimer = 0.35;
       u.sprite.stop();
-      u.sprite.setTexture(`${u.type}_skill_1`);
+      this.setUnitPoseFrame(u, 'skill_1');
       this.playAmbushSlashVfx(tx, ty - 22, u.x < tx ? 1 : -1, u.type === 'master_assassin');
     }
 
@@ -2015,7 +2404,7 @@ export class UnitSystem {
           o.side !== u.side &&
           Math.hypot(o.x - tx, o.y - ty) <= ambushSplashRadius
         ) {
-          this.applyHit(u.side, u.ownerId, u.type, o, baseAttackDmg * 0.4, false);
+          this.applyHit(u.side, u.ownerId, u.type, o, hitDmg * 0.4, false);
         }
       }
     }
@@ -2028,7 +2417,7 @@ export class UnitSystem {
         const inForwardReach =
           Math.hypot(o.x - u.x, o.y - u.y) <= cfg.range && (o.x - u.x) * dirSign >= -10;
         if (nearHit || inForwardReach) {
-          this.applyHit(u.side, u.ownerId, u.type, o, baseAttackDmg * cfg.splashRatio, false);
+          this.applyHit(u.side, u.ownerId, u.type, o, hitDmg * cfg.splashRatio, false);
         }
       }
       if (u.type === 'knight') {
@@ -2056,22 +2445,41 @@ export class UnitSystem {
     isFireArrow: boolean,
     isAimedFlash = false
   ) {
+    const isStoneSiege = attacker === 'siege_behemoth' || attacker === 'siege_behemoth_lv2';
+    const isSpinningStoneProj =
+      projKey === 'proj_stone_pebble' ||
+      projKey === 'proj_siege_boulder' ||
+      projKey === 'proj_siege_magma_boulder';
+    const rockFrameW =
+      projKey === 'fx_rock_bolt' && this.deps.scene.textures.exists('fx_rock_bolt')
+        ? this.deps.scene.textures.getFrame('fx_rock_bolt')?.width ?? 128
+        : 128;
     const projScale =
       projKey === 'proj_bullet'
         ? isAimedFlash
           ? 1.0
           : 0.85
-        : projKey === 'proj_arrow'
-          ? 0.1
-          : projKey === 'proj_magic_arrow'
-            ? attacker === 'TOWER'
-              ? 0.16
-              : 0.12
-            : projKey === 'proj_holy'
-              ? 0.11
-              : projKey === 'proj_cannonball'
-                ? 0.24
-                : 0.18;
+        : projKey === 'proj_stone_pebble'
+          ? 0.25
+          : projKey === 'proj_stone_bolt'
+            ? 0.34
+            : projKey === 'proj_siege_boulder' || projKey === 'proj_siege_magma_boulder'
+              ? attacker === 'siege_behemoth_lv2'
+                ? 0.37
+                : 0.32
+              : projKey === 'fx_rock_bolt'
+                ? 28 / Math.max(32, rockFrameW)
+                : projKey === 'proj_arrow'
+                  ? 0.1
+                  : projKey === 'proj_magic_arrow'
+                    ? attacker === 'TOWER'
+                      ? 0.16
+                      : 0.12
+                    : projKey === 'proj_holy'
+                      ? 0.11
+                      : projKey === 'proj_cannonball'
+                        ? 0.24
+                        : 0.18;
     const dest = { x: ex, y: ey - 18 };
     const travelDist = Math.hypot(dest.x - sx, dest.y - sy);
     const effectiveDur =
@@ -2079,10 +2487,12 @@ export class UnitSystem {
         ? Math.max(55, Math.round((travelDist / (isAimedFlash ? 1450 : 1150)) * 1000))
         : dur;
 
+    const safeProjKey = this.deps.scene.textures.exists(projKey) ? projKey : 'proj_arrow';
+    const angleOffset = projKey === 'fx_rock_bolt' ? 0.44 : 0;
     const proj = this.deps.scene.add
-      .image(sx, sy, projKey)
+      .image(sx, sy, safeProjKey)
       .setScale(projScale)
-      .setRotation(Math.atan2(dest.y - sy, dest.x - sx))
+      .setRotation(isSpinningStoneProj ? 0 : Math.atan2(dest.y - sy, dest.x - sx) + angleOffset)
       .setDepth(1200);
     let px = sx;
     let py = sy;
@@ -2096,16 +2506,30 @@ export class UnitSystem {
         const cx = Phaser.Math.Linear(sx, dest.x, t);
         const cy = Phaser.Math.Linear(sy, dest.y, t) - 4 * arcH * t * (1 - t);
         proj.setPosition(cx, cy);
-        if (Math.hypot(cx - px, cy - py) > 0.25) {
-          proj.setRotation(Math.atan2(cy - py, cx - px));
+        if (isSpinningStoneProj) {
+          proj.angle += ex >= sx ? 9 : -9;
+        } else if (Math.hypot(cx - px, cy - py) > 0.25) {
+          proj.setRotation(Math.atan2(cy - py, cx - px) + angleOffset);
         }
         px = cx;
         py = cy;
       },
       onComplete: () => {
         proj.destroy();
-        if (splashR > 0) this.playVfx('vfx_explosion', dest.x, dest.y, 0.34);
-        else if (projKey === 'proj_holy') this.playVfx('vfx_holy', dest.x, dest.y, 0.13);
+        if (isStoneSiege) {
+          this.playStoneFx('fx_siege_boulder_blast', dest.x, dest.y, {
+            targetSize: attacker === 'siege_behemoth_lv2' ? 116 : 102,
+            alpha: 0.92,
+            duration: 320,
+            depth: 1320,
+          });
+        } else if (projKey === 'proj_stone_pebble') {
+          this.playDashDustVfx(dest.x, dest.y + 4, false);
+        } else if (splashR > 0) {
+          this.playVfx('vfx_explosion', dest.x, dest.y, 0.34);
+        } else if (projKey === 'proj_holy') {
+          this.playVfx('vfx_holy', dest.x, dest.y, 0.13);
+        }
 
         const canHarmUnit = (uSide: Side) => (attackerSide ? uSide !== attackerSide : false);
         const slots = this.deps.getSlots();
@@ -2266,7 +2690,8 @@ export class UnitSystem {
     attacker: UnitType | 'TOWER',
     target: Unit | Building | Structure,
     baseDmg: number,
-    isFireArrow: boolean
+    isFireArrow: boolean,
+    attackerUnit?: Unit
   ) {
     if ('type' in target && 'laneOffsetY' in target) {
       const cfg = UNIT_STATS[target.type];
@@ -2275,15 +2700,26 @@ export class UnitSystem {
         target.lastHitOwnerId = ownerId;
       }
       const unarmoredBonus = isFireArrow && cfg.armor <= 0 ? 1.3 : 1.0;
+      const effectiveArmor =
+        cfg.armor +
+        (target.armorBuffTimer > 0 ? target.armorBuffAmount : 0) +
+        (target.apeArmorBuffTimer > 0 ? target.apeArmorBuffAmount : 0);
       const finalDmg =
-        computeDamage(attacker, false, baseDmg, cfg.armorType, cfg.armor) * unarmoredBonus;
-      this.damageUnit(attackerSide, ownerId, target, finalDmg);
+        computeDamage(attacker, false, baseDmg, cfg.armorType, effectiveArmor, target.type) *
+        unarmoredBonus;
+      this.damageUnit(attackerSide, ownerId, target, finalDmg, attackerUnit);
     } else if ('slot' in target) {
       if (target.hp <= 0) return;
       const dmg = computeDamage(attacker, false, baseDmg, 'SIEGE', 4);
       target.hp -= dmg;
       target.hpBar.width = 54 * Math.max(0, target.hp / target.maxHp);
       if (target.hp <= 0) {
+        if (attackerUnit && attackerUnit.state !== 'DEAD' && this.isShaleStalkerType(attackerUnit.type)) {
+          attackerUnit.phaseDashCooldownTimer = Math.max(
+            0,
+            attackerUnit.phaseDashCooldownTimer - 10.0 * 0.15
+          );
+        }
         this.playVfx('vfx_explosion', target.slot.x, target.slot.y, 0.42);
         this.awardGoldToKiller(ownerId, attackerSide, 18);
         target.container.destroy();
@@ -2300,6 +2736,12 @@ export class UnitSystem {
       }
       target.hpBar.width = 76 * Math.max(0, target.hp / target.maxHp);
       if (target.hp <= 0) {
+        if (attackerUnit && attackerUnit.state !== 'DEAD' && this.isShaleStalkerType(attackerUnit.type)) {
+          attackerUnit.phaseDashCooldownTimer = Math.max(
+            0,
+            attackerUnit.phaseDashCooldownTimer - 10.0 * 0.15
+          );
+        }
         this.playVfx('vfx_explosion', target.x, target.y, 0.6);
         this.awardGoldToKiller(target.lastAttackerOwnerId, target.lastAttackerSide, 35);
         target.container.destroy();
@@ -2311,20 +2753,78 @@ export class UnitSystem {
     attackerSide: Side | null,
     ownerId: CommanderId | null,
     target: Unit,
-    dmg: number
+    dmg: number,
+    attackerUnit?: Unit
   ) {
     if (target.state === 'DEAD') return;
+    if (target.petrifyTimer > 0) return;
+
+    const baseDodge =
+      target.type === 'shale_stalker_lv2' ? 0.2 : target.type === 'shale_stalker' ? 0.1 : 0;
+    const bonusDodge = target.evasionBuffTimer > 0 ? 0.2 : 0;
+    const dodgeChance = Math.min(0.85, baseDodge + bonusDodge);
+    if (dodgeChance > 0 && Phaser.Math.FloatBetween(0, 1) < dodgeChance) {
+      const dodgeTxt = this.deps.scene.add
+        .text(target.x, target.y - 54, '💨 Né!', {
+          fontSize: '11px',
+          color: '#e0e7ff',
+          fontStyle: 'bold',
+          stroke: '#0f172a',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(1360);
+      this.deps.scene.tweens.add({
+        targets: dodgeTxt,
+        y: dodgeTxt.y - 18,
+        alpha: 0,
+        duration: 380,
+        onComplete: () => dodgeTxt.destroy(),
+      });
+      return;
+    }
+
     target.hp -= dmg;
+
+    if (
+      this.isStoneApeType(target.type) &&
+      target.petrifyCooldownTimer <= 0 &&
+      target.hp <= target.maxHp * 0.22
+    ) {
+      const isLv2 = target.type === 'stone_ape_lv2';
+      target.petrifyCooldownTimer = isLv2 ? 20.0 : 25.0;
+      target.petrifyTimer = 1.0;
+      target.stunnedTimer = 0;
+      target.isCastingSkill = false;
+      target.hp = Math.max(10, target.hp);
+      const totalHealRatio = isLv2 ? 2 / 3 : 1 / 3;
+      target.petrifyHealPerSec = target.maxHp * totalHealRatio;
+      target.hpBar.width = 38 * (target.hp / target.maxHp);
+      this.playStoneFx('fx_petrify_heal', target.x, target.y - 22, {
+        targetSize: 82,
+        alpha: 0.9,
+        duration: 900,
+        depth: target.y + 8,
+      });
+      return;
+    }
+
     target.hpBar.width = 38 * Math.max(0, target.hp / target.maxHp);
     if (target.hp <= 0) {
       target.state = 'DEAD';
       target.sprite.setVisible(true);
       target.sprite.setAlpha(1);
+      if (attackerUnit && attackerUnit.state !== 'DEAD' && this.isShaleStalkerType(attackerUnit.type)) {
+        attackerUnit.phaseDashCooldownTimer = Math.max(
+          0,
+          attackerUnit.phaseDashCooldownTimer - 10.0 * 0.15
+        );
+      }
       if (ownerId !== null) {
         this.awardGoldToKiller(ownerId, attackerSide, UNIT_STATS[target.type].bounty);
       }
-      const animKey = UNIT_STATS[target.type].animKey;
-      target.sprite.stop().setTexture(`${animKey}_death_0`);
+      target.sprite.stop();
+      this.setUnitPoseFrame(target, 'death_0');
       target.hpBg.destroy();
       target.hpBar.destroy();
       target.statusText.destroy();
@@ -2625,5 +3125,880 @@ export class UnitSystem {
       }
     }
     return null;
+  }
+
+  private playStoneFx(
+    fxKey: string,
+    x: number,
+    y: number,
+    opts?: {
+      targetSize?: number;
+      duration?: number;
+      alpha?: number;
+      endScaleMult?: number;
+      flipX?: boolean;
+      depth?: number;
+      dx?: number;
+      dy?: number;
+      tint?: number;
+    }
+  ) {
+    const targetSize = opts?.targetSize ?? 72;
+    const duration = opts?.duration ?? 240;
+    const alpha = opts?.alpha ?? 0.9;
+    const endScaleMult = opts?.endScaleMult ?? 1.18;
+    const depth = opts?.depth ?? 1320;
+
+    if (!this.deps.scene.textures.exists(fxKey)) {
+      const fb = this.deps.scene.add
+        .circle(x, y, targetSize * 0.32, opts?.tint ?? 0xfbbf24, alpha * 0.5)
+        .setDepth(depth);
+      this.deps.scene.tweens.add({
+        targets: fb,
+        x: x + (opts?.dx ?? 0),
+        y: y + (opts?.dy ?? 0),
+        scaleX: endScaleMult,
+        scaleY: endScaleMult,
+        alpha: 0,
+        duration,
+        ease: 'Quad.easeOut',
+        onComplete: () => fb.destroy(),
+      });
+      return;
+    }
+
+    const frame = this.deps.scene.textures.getFrame(fxKey);
+    const maxDim = Math.max(32, frame?.width ?? 128, frame?.height ?? 128);
+    const baseScale = targetSize / maxDim;
+    const img = this.deps.scene.add
+      .image(x, y, fxKey)
+      .setScale(baseScale)
+      .setAlpha(alpha)
+      .setDepth(depth);
+    if (opts?.flipX) img.setFlipX(true);
+    if (opts?.tint) img.setTint(opts.tint);
+
+    this.deps.scene.tweens.add({
+      targets: img,
+      x: x + (opts?.dx ?? 0),
+      y: y + (opts?.dy ?? 0),
+      scaleX: baseScale * endScaleMult,
+      scaleY: baseScale * endScaleMult,
+      alpha: 0,
+      duration,
+      ease: 'Quad.easeOut',
+      onComplete: () => img.destroy(),
+    });
+  }
+
+  private findShaleDashTarget(me: Unit, minRange: number, maxRange: number): Unit | null {
+    let best: Unit | null = null;
+    let bestScore = -Infinity;
+    for (const o of this.units) {
+      if (o.state === 'DEAD' || o.side === me.side || !this.canSideSeeUnit(me.side, o)) continue;
+      const d = Math.hypot(o.x - me.x, o.y - me.y);
+      if (d < minRange || d > maxRange) continue;
+      const cfg = UNIT_STATS[o.type];
+      const hpRatio = o.maxHp > 0 ? o.hp / o.maxHp : 1;
+      const isWeakMelee =
+        MELEE_UNIT_TYPES.has(o.type) && (hpRatio <= 0.4 || o.hp <= me.damage * 2.2);
+      let score = -d * 0.25;
+      if (isWeakMelee) {
+        score += hpRatio <= 0.25 || o.hp <= me.damage ? 130 : 95;
+      } else {
+        if (cfg.armorType === 'UNARMORED') score += 90;
+        else if (cfg.armorType === 'LIGHT') score += 35;
+      }
+      if (RANGED_UNIT_TYPES.has(o.type)) score += 45;
+      score += Math.max(0, 1 - hpRatio) * 65;
+      if (score > bestScore) {
+        bestScore = score;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  private spawnShadowAfterimage(u: Unit, x: number, y: number, alpha = 0.56) {
+    const texKey = u.sprite.texture.key;
+    const frameName = u.sprite.frame?.name;
+    if (!this.deps.scene.textures.exists(texKey)) return;
+    const ghost = this.deps.scene.add
+      .image(x, y, texKey, frameName)
+      .setScale(u.sprite.scaleX, u.sprite.scaleY)
+      .setFlipX(u.sprite.flipX)
+      .setTint(0x6366f1)
+      .setAlpha(alpha)
+      .setDepth(Math.max(10, y - 1));
+    this.deps.scene.tweens.add({
+      targets: ghost,
+      alpha: 0,
+      scaleX: u.sprite.scaleX * 1.06,
+      scaleY: u.sprite.scaleY * 1.06,
+      duration: 260,
+      ease: 'Quad.easeOut',
+      onComplete: () => ghost.destroy(),
+    });
+  }
+
+  private tryShalePhaseDash(u: Unit): boolean {
+    if (!this.isShaleStalkerType(u.type) || u.isCastingSkill || u.phaseDashCooldownTimer > 0) {
+      return false;
+    }
+    if (
+      u.disarmedTimer > 0 ||
+      u.stunnedTimer > 0 ||
+      u.isRetreating ||
+      u.rerouteLane !== null ||
+      u.assassinPlan !== 'NONE'
+    ) {
+      return false;
+    }
+
+    const forwardDir = u.side === 'LEFT' ? 1 : -1;
+    const inBaseCorridor = u.x < 1240 || u.x > WORLD_WIDTH - 1240;
+    const frontMelee: Unit[] = [];
+    let hasNearDeadFrontMelee = false;
+    let hasBacklineBehind = false;
+
+    for (const o of this.units) {
+      if (o.state === 'DEAD' || o.side === u.side || !this.canSideSeeUnit(u.side, o)) continue;
+      if (!inBaseCorridor && o.lane !== u.lane) continue;
+      const forwardDelta = (o.x - u.x) * forwardDir;
+      const dy = Math.abs(o.y - u.y);
+
+      if (MELEE_UNIT_TYPES.has(o.type) && forwardDelta >= 8 && forwardDelta <= 105 && dy <= 95) {
+        frontMelee.push(o);
+        const hpRatio = o.maxHp > 0 ? o.hp / o.maxHp : 1;
+        if (hpRatio <= 0.35 || o.hp <= u.damage * 2.0) {
+          hasNearDeadFrontMelee = true;
+        }
+      }
+
+      if (
+        (RANGED_UNIT_TYPES.has(o.type) ||
+          this.isSiegeTarget(o.type) ||
+          UNIT_STATS[o.type].armorType === 'UNARMORED') &&
+        forwardDelta >= 65 &&
+        forwardDelta <= 290 &&
+        dy <= 130
+      ) {
+        hasBacklineBehind = true;
+      }
+    }
+
+    if (frontMelee.length === 0 || hasNearDeadFrontMelee) return false;
+    if (!hasBacklineBehind && frontMelee.length < 2) return false;
+
+    let maxFrontAdvance = 0;
+    for (const m of frontMelee) {
+      maxFrontAdvance = Math.max(maxFrontAdvance, (m.x - u.x) * forwardDir);
+    }
+    const desiredAdvance = Phaser.Math.Clamp(maxFrontAdvance + 48, 66, 136);
+    const startX = u.x;
+    const startY = u.y;
+    const dest = this.clampToAllowedCorridor(
+      u.lane,
+      startX,
+      startY,
+      startX + forwardDir * desiredAdvance,
+      startY
+    );
+    if (Math.hypot(dest.x - startX, dest.y - startY) < 42) return false;
+
+    u.phaseDashCooldownTimer = 10.0;
+    u.isCastingSkill = true;
+    u.state = 'CAST';
+    u.retreatCooldownTimer = Math.max(u.retreatCooldownTimer, 1.5);
+    u.sprite.stop();
+    u.sprite.setFlipX(forwardDir < 0);
+    this.setUnitPoseFrame(u, 'skill_0');
+    u.sprite.setAlpha(0.45);
+    u.statusText.setText('👻 Lướt bóng!');
+
+    let ghostStep = 0;
+    this.spawnShadowAfterimage(u, startX, startY, 0.62);
+
+    this.deps.scene.tweens.add({
+      targets: u,
+      x: dest.x,
+      y: dest.y,
+      duration: 165,
+      ease: 'Quad.easeOut',
+      onUpdate: () => {
+        if (u.state === 'DEAD') return;
+        this.syncUnitVisuals(u);
+        ghostStep++;
+        if (ghostStep % 2 === 1) {
+          this.spawnShadowAfterimage(u, u.x, u.y, 0.5);
+        }
+      },
+      onComplete: () => {
+        if (u.state === 'DEAD') return;
+        this.spawnShadowAfterimage(u, u.x, u.y, 0.45);
+        u.sprite.setAlpha(1);
+        u.isCastingSkill = false;
+        u.state = 'WALK';
+        if (u.stunnedTimer <= 0) {
+          u.statusText.setText(u.evasionBuffTimer > 0 ? '💨 +20% Né' : '');
+          this.playUnitAnim(u, 'walk');
+        }
+      },
+    });
+    return true;
+  }
+
+  private tryShaleDashStab(u: Unit): boolean {
+    if (!this.isShaleStalkerType(u.type) || u.isCastingSkill || u.pounceCooldownTimer > 0) {
+      return false;
+    }
+    if (u.disarmedTimer > 0 || u.isRetreating || u.rerouteLane !== null) return false;
+
+    const minRange = u.dashResetReady ? 0 : 50;
+    const target = this.findShaleDashTarget(u, minRange, 165);
+    if (!target) return false;
+
+    u.dashResetReady = false;
+    const isLv2 = u.type === 'shale_stalker_lv2';
+    u.isCastingSkill = true;
+    u.pounceCooldownTimer = isLv2 ? 6.76 : 8.06;
+    u.state = 'CAST';
+    u.sprite.stop();
+    this.setUnitPoseFrame(u, 'skill_0');
+    u.sprite.setFlipX(target.x < u.x);
+    u.statusText.setText('🗡️ Tụ lực...');
+
+    // Tụ lực 0.4s rồi mới lướt đâm mục tiêu đơn lẻ
+    this.deps.scene.time.delayedCall(400, () => {
+      if (u.state === 'DEAD') return;
+      if (u.stunnedTimer > 0 || u.isBeingThrown) {
+        u.isCastingSkill = false;
+        if (u.state === 'CAST') u.state = 'WALK';
+        return;
+      }
+      let activeTarget: Unit | null =
+        target.state !== 'DEAD' && Math.hypot(target.x - u.x, target.y - u.y) <= 235
+          ? target
+          : this.findShaleDashTarget(u, 0, 185);
+      if (!activeTarget) {
+        u.isCastingSkill = false;
+        u.state = 'WALK';
+        u.statusText.setText('');
+        this.playUnitAnim(u, 'walk');
+        return;
+      }
+
+      u.sprite.setFlipX(activeTarget.x < u.x);
+      u.statusText.setText('🗡️ Lướt đâm!');
+
+      const startX = u.x;
+      const startY = u.y;
+      const dx = activeTarget.x - startX;
+      const dy = activeTarget.y - startY;
+      const dist = Math.hypot(dx, dy);
+      const dirX = dist > 0.01 ? dx / dist : u.side === 'LEFT' ? 1 : -1;
+      const dirY = dist > 0.01 ? dy / dist : 0;
+      const dashDist = Math.max(14, dist - 28);
+      const dest = this.clampToAllowedCorridor(
+        u.lane,
+        startX,
+        startY,
+        startX + dirX * dashDist,
+        startY + dirY * dashDist
+      );
+
+      this.playStoneFx('fx_blade_dash', startX + dirX * 24, startY - 20, {
+        targetSize: 74,
+        duration: 200,
+        flipX: dirX < 0,
+        dx: dirX * 38,
+        dy: dirY * 20,
+        depth: 1330,
+      });
+
+      this.deps.scene.tweens.add({
+        targets: u,
+        x: dest.x,
+        y: dest.y,
+        duration: 140,
+        ease: 'Cubic.easeIn',
+        onUpdate: () => {
+          if (u.state !== 'DEAD') this.syncUnitVisuals(u);
+        },
+        onComplete: () => {
+          if (u.state === 'DEAD') return;
+          this.setUnitPoseFrame(u, 'skill_1');
+          let resetTriggered = false;
+          if (
+            activeTarget &&
+            activeTarget.state !== 'DEAD' &&
+            Math.hypot(activeTarget.x - dest.x, activeTarget.y - dest.y) <= 85
+          ) {
+            const hpBefore = activeTarget.hp;
+            const isUnarmored = UNIT_STATS[activeTarget.type].armorType === 'UNARMORED';
+            const mult = isUnarmored ? 2.6 : 2.0;
+            this.applyHit(
+              u.side,
+              u.ownerId,
+              u.type,
+              activeTarget,
+              Math.round(u.damage * mult),
+              false,
+              u
+            );
+            const targetKilled = !this.isAlive(activeTarget);
+            const didLandHit =
+              targetKilled ||
+              activeTarget.hp < hpBefore ||
+              activeTarget.petrifyTimer > 0;
+            if (didLandHit) {
+              u.evasionBuffTimer = 4.0;
+            }
+            if (targetKilled) {
+              resetTriggered = true;
+              u.pounceCooldownTimer = 0;
+              u.dashResetReady = true;
+              u.statusText.setText('🗡️ Hồi đâm!');
+            } else if (didLandHit) {
+              u.statusText.setText('💨 +20% Né');
+            }
+            if (this.isAlive(activeTarget)) {
+              const kb = isLv2 ? 42 : 30;
+              const pushed = this.clampToAllowedCorridor(
+                activeTarget.lane,
+                activeTarget.x,
+                activeTarget.y,
+                activeTarget.x + dirX * kb,
+                activeTarget.y + dirY * kb
+              );
+              activeTarget.x = pushed.x;
+              activeTarget.y = pushed.y;
+              this.syncUnitVisuals(activeTarget);
+            }
+          }
+          this.deps.scene.time.delayedCall(resetTriggered ? 45 : 180, () => {
+            if (u.state !== 'DEAD') {
+              u.isCastingSkill = false;
+              u.state = 'WALK';
+              if (u.stunnedTimer <= 0) {
+                u.statusText.setText(u.evasionBuffTimer > 0 ? '💨 +20% Né' : '');
+                this.playUnitAnim(u, 'walk');
+              }
+            }
+          });
+        },
+      });
+    });
+    return true;
+  }
+
+  private tryStoneMageSkills(u: Unit): boolean {
+    const isLv2 = u.type === 'stone_mage_lv2';
+    const range = getUnitEffectiveRange(u.type, u.rangeOffset);
+
+    if (u.healCooldownTimer <= 0) {
+      const armorBonus = isLv2 ? 2 : 1;
+      const regenPerSec = isLv2 ? 4 : 3;
+      const maxTargets = isLv2 ? 2 : 1;
+
+      const candidateAllies = this.units
+        .filter(
+          (o) =>
+            o !== u &&
+            o.state !== 'DEAD' &&
+            o.side === u.side &&
+            Math.hypot(o.x - u.x, o.y - u.y) <= range &&
+            (o.armorBuffTimer <= 0 || o.armorBuffAmount < armorBonus)
+        )
+        .sort((a, b) => {
+          const aUnbuffed = a.armorBuffTimer <= 0 ? 0 : 1;
+          const bUnbuffed = b.armorBuffTimer <= 0 ? 0 : 1;
+          if (aUnbuffed !== bUnbuffed) return aUnbuffed - bUnbuffed;
+          return a.hp / a.maxHp - b.hp / b.maxHp;
+        })
+        .slice(0, maxTargets);
+
+      if (candidateAllies.length > 0) {
+        // Hồi chiêu buff giáp: 38s, hiệu lực 10s, không cộng dồn
+        u.healCooldownTimer = 38.0;
+        u.isCastingSkill = true;
+        u.state = 'CAST';
+        u.sprite.stop();
+        this.setUnitPoseFrame(u, 'skill_0');
+        u.sprite.setFlipX(candidateAllies[0].x < u.x);
+        u.statusText.setText('🛡️ Buff Thạch Giáp!');
+
+        this.deps.scene.time.delayedCall(200, () => {
+          if (u.state === 'DEAD') return;
+          this.setUnitPoseFrame(u, 'skill_1');
+          for (const ally of candidateAllies) {
+            if (ally.state === 'DEAD') continue;
+            ally.armorBuffTimer = 10.0;
+            ally.armorBuffAmount = Math.max(ally.armorBuffAmount, armorBonus);
+            ally.armorBuffRegenPerSec = Math.max(ally.armorBuffRegenPerSec, regenPerSec);
+            this.playStoneFx('fx_buff_shield', ally.x, ally.y - 22, {
+              targetSize: 64,
+              alpha: 0.88,
+              duration: 420,
+              depth: ally.y + 8,
+            });
+          }
+          this.deps.scene.time.delayedCall(240, () => {
+            if (u.state !== 'DEAD') {
+              u.isCastingSkill = false;
+              u.state = 'WALK';
+              u.statusText.setText('');
+              this.playUnitAnim(u, 'walk');
+            }
+          });
+        });
+        return true;
+      }
+    }
+
+    if (isLv2 && u.waveCooldownTimer <= 0) {
+      // Phạm vi bằng 1/2 bề rộng đường lane (~100px chiều dọc => bán kính 50px)
+      const waveRadius = 50;
+      const cluster = this.findEnemyCluster(u, waveRadius);
+      if (cluster) {
+        // Hồi chiêu Sóng Đá: 40s, thi triển 1.0s -> tạo Tường Đá di chuyển 55px, gây 40 sát thương & choáng 0.6s
+        u.waveCooldownTimer = 40.0;
+        u.isCastingSkill = true;
+        u.state = 'CAST';
+        u.sprite.stop();
+        this.setUnitPoseFrame(u, 'skill_0');
+        u.sprite.setFlipX(cluster.x < u.x);
+        u.statusText.setText('🪨 Tụ Sóng Đá...');
+
+        const savedX = cluster.x;
+        const savedY = cluster.y;
+        const warnDir = savedX >= u.x ? 1 : -1;
+        const warnRect = this.deps.scene.add
+          .rectangle(savedX + warnDir * 27, savedY, 68, waveRadius * 2, 0x38bdf8, 0.12)
+          .setStrokeStyle(2, 0x7dd3fc, 0.8)
+          .setDepth(10);
+
+        this.deps.scene.time.delayedCall(1000, () => {
+          if (warnRect.active) warnRect.destroy();
+          if (u.state === 'DEAD') return;
+          if (u.stunnedTimer > 0 || u.isBeingThrown) {
+            u.isCastingSkill = false;
+            if (u.state === 'CAST') u.state = 'WALK';
+            return;
+          }
+          this.setUnitPoseFrame(u, 'skill_1');
+
+          const originX = cluster.state !== 'DEAD' ? cluster.x : savedX;
+          const originY = cluster.state !== 'DEAD' ? cluster.y : savedY;
+          const dirSign = originX >= u.x ? 1 : -1;
+          const wallMoveDist = 55;
+          const wallHalfThick = 14;
+          const wallHalfHeight = waveRadius;
+          const casterSide = u.side;
+          const casterOwnerId = u.ownerId;
+          const casterType = u.type;
+
+          const wallContainer = this.deps.scene.add
+            .container(originX, originY)
+            .setDepth(1320);
+
+          const wallShadow = this.deps.scene.add
+            .rectangle(0, 6, 30, wallHalfHeight * 2 - 4, 0x1c1917, 0.42);
+          const wallBase = this.deps.scene.add
+            .rectangle(0, -8, 22, wallHalfHeight * 2 - 8, 0x57534e, 0.95)
+            .setStrokeStyle(2, 0xa8a29e, 0.9);
+          const wallCrest = this.deps.scene.add
+            .rectangle(dirSign * 4, -12, 7, wallHalfHeight * 2 - 14, 0x38bdf8, 0.72);
+          wallContainer.add([wallShadow, wallBase, wallCrest]);
+
+          for (const oy of [-30, 0, 30]) {
+            const pillar = this.deps.scene.add
+              .rectangle(0, oy - 12, 18, 26, 0x78716c, 0.96)
+              .setStrokeStyle(1.5, 0xd6d3d1, 0.85);
+            wallContainer.add(pillar);
+            if (this.deps.scene.textures.exists('fx_stone_wave')) {
+              const frame = this.deps.scene.textures.getFrame('fx_stone_wave');
+              const maxDim = Math.max(32, frame?.width ?? 128, frame?.height ?? 128);
+              const fxImg = this.deps.scene.add
+                .image(dirSign * 4, oy - 12, 'fx_stone_wave')
+                .setScale(52 / maxDim)
+                .setAlpha(0.85)
+                .setFlipX(dirSign < 0);
+              wallContainer.add(fxImg);
+            }
+          }
+
+          wallContainer.setScale(1, 0.35);
+          this.deps.scene.tweens.add({
+            targets: wallContainer,
+            scaleY: 1,
+            duration: 90,
+            ease: 'Back.easeOut',
+          });
+
+          const hitUnits = new Set<Unit>();
+          const sweepWallHits = (wx: number) => {
+            for (const e of this.units) {
+              if (
+                !hitUnits.has(e) &&
+                e.state !== 'DEAD' &&
+                e.side !== casterSide &&
+                this.canSideSeeUnit(casterSide, e) &&
+                Math.abs(e.x - wx) <= wallHalfThick &&
+                Math.abs(e.y - originY) <= wallHalfHeight
+              ) {
+                hitUnits.add(e);
+                this.applyHit(casterSide, casterOwnerId, casterType, e, 40, false);
+                if (this.isAlive(e)) {
+                  this.applyStun(e, 0.6);
+                }
+              }
+            }
+          };
+
+          sweepWallHits(originX);
+
+          this.deps.scene.tweens.add({
+            targets: wallContainer,
+            x: originX + dirSign * wallMoveDist,
+            duration: 450,
+            ease: 'Sine.easeOut',
+            onUpdate: () => {
+              sweepWallHits(wallContainer.x);
+            },
+            onComplete: () => {
+              sweepWallHits(wallContainer.x);
+              this.deps.scene.tweens.add({
+                targets: wallContainer,
+                alpha: 0,
+                duration: 200,
+                ease: 'Quad.easeOut',
+                onComplete: () => wallContainer.destroy(),
+              });
+            },
+          });
+
+          this.deps.scene.time.delayedCall(260, () => {
+            if (u.state !== 'DEAD') {
+              u.isCastingSkill = false;
+              u.state = 'WALK';
+              u.statusText.setText('');
+              this.playUnitAnim(u, 'walk');
+            }
+          });
+        });
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private tryStoneApePounce(u: Unit): boolean {
+    if (!this.isStoneApeType(u.type) || u.isCastingSkill || u.pounceCooldownTimer > 0) {
+      return false;
+    }
+    if (u.disarmedTimer > 0 || u.isRetreating || u.rerouteLane !== null) return false;
+
+    const target = this.findChargeTarget(u, 90, 215);
+    if (!target) return false;
+
+    const isLv2 = u.type === 'stone_ape_lv2';
+    u.isCastingSkill = true;
+    u.pounceCooldownTimer = isLv2 ? 6.5 : 7.5;
+    u.state = 'CAST';
+    u.sprite.stop();
+    this.setUnitPoseFrame(u, 'skill_0');
+    u.sprite.setFlipX(target.x < u.x);
+    u.statusText.setText('🦍 Nhảy bổ!');
+
+    const startX = u.x;
+    const startY = u.y;
+    const dest = this.clampToAllowedCorridor(u.lane, startX, startY, target.x, target.y);
+
+    this.deps.scene.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: 320,
+      ease: 'Sine.easeInOut',
+      onUpdate: (tw) => {
+        if (u.state === 'DEAD') return;
+        const t = tw.getValue() ?? 0;
+        u.x = Phaser.Math.Linear(startX, dest.x, t);
+        u.y = Phaser.Math.Linear(startY, dest.y, t) - 4 * 66 * t * (1 - t);
+        this.syncUnitVisuals(u);
+      },
+      onComplete: () => {
+        if (u.state === 'DEAD') return;
+        u.x = dest.x;
+        u.y = dest.y;
+        this.syncUnitVisuals(u);
+        this.setUnitPoseFrame(u, 'skill_1');
+
+        const radius = isLv2 ? 78 : 66;
+        this.playStoneFx('fx_ape_pounce_impact', dest.x, dest.y - 12, {
+          targetSize: 105,
+          alpha: 0.92,
+          duration: 280,
+          depth: 1320,
+        });
+        this.playStoneFx('fx_stun_shockwave', dest.x, dest.y - 6, {
+          targetSize: radius * 1.9,
+          alpha: 0.72,
+          duration: 300,
+          depth: 1315,
+        });
+
+        let hitCount = 0;
+        for (const e of this.units) {
+          if (e.state === 'DEAD' || e.side === u.side) continue;
+          if (Math.hypot(e.x - dest.x, e.y - dest.y) <= radius) {
+            hitCount++;
+            this.applyHit(u.side, u.ownerId, u.type, e, Math.round(u.damage * 1.25), false);
+            if (this.isAlive(e)) {
+              this.applyStun(e, isLv2 ? 0.4 : 0.2);
+            }
+          }
+        }
+        if (hitCount > 0) {
+          u.apeArmorBuffAmount = hitCount;
+          u.apeArmorBuffTimer = 4.0;
+        }
+
+        this.deps.scene.time.delayedCall(220, () => {
+          if (u.state !== 'DEAD') {
+            u.isCastingSkill = false;
+            u.state = 'WALK';
+            u.statusText.setText('');
+            this.playUnitAnim(u, 'walk');
+          }
+        });
+      },
+    });
+    return true;
+  }
+
+  private tryBoulderRoll(u: Unit): boolean {
+    if (!this.isBoulderRollerType(u.type) || u.isCastingSkill || u.pounceCooldownTimer > 0) {
+      return false;
+    }
+    if (u.disarmedTimer > 0 || u.isRetreating || u.rerouteLane !== null) return false;
+
+    // Tầm lăn: Lv1 +10px (185), Lv2 +15px (190), chỉ cần 1 con lăn
+    const isLv2 = u.type === 'boulder_roller_lv2';
+    const maxRollRange = isLv2 ? 190 : 185;
+    const target = this.findChargeTarget(u, 85, maxRollRange);
+    if (!target) return false;
+
+    u.isCastingSkill = true;
+    u.pounceCooldownTimer = isLv2 ? 6.5 : 7.5;
+    u.state = 'CAST';
+    u.sprite.stop();
+    this.setUnitPoseFrame(u, 'skill_0');
+    u.sprite.setFlipX(target.x < u.x);
+    u.statusText.setText('🪨 Lăn cầu!');
+
+    const startX = u.x;
+    const startY = u.y;
+    const dest = this.clampToAllowedCorridor(u.lane, startX, startY, target.x, target.y);
+    const rollDist = Math.hypot(dest.x - startX, dest.y - startY);
+    const dur = Math.max(200, Math.min(340, Math.round((rollDist / 480) * 1000)));
+    let trailTick = 0;
+
+    this.deps.scene.time.delayedCall(120, () => {
+      if (u.state === 'DEAD') return;
+      this.setUnitPoseFrame(u, 'skill_1');
+      this.deps.scene.tweens.add({
+        targets: u,
+        x: dest.x,
+        y: dest.y,
+        duration: dur,
+        ease: 'Cubic.easeIn',
+        onUpdate: () => {
+          if (u.state === 'DEAD') return;
+          this.syncUnitVisuals(u);
+          trailTick++;
+          if (trailTick % 3 === 0) {
+            this.playStoneFx('fx_boulder_roll_trail', u.x, u.y - 10, {
+              targetSize: 54,
+              alpha: 0.65,
+              duration: 210,
+              flipX: target.x < startX,
+              depth: u.y - 2,
+            });
+          }
+        },
+        onComplete: () => {
+          if (u.state === 'DEAD') return;
+          const radius = isLv2 ? 84 : 74;
+          const baseRollMult = isLv2 ? 1.2 : 1.15;
+          const distBonusMult = Math.min(1, rollDist / maxRollRange) * 0.2;
+          const impactDmg = Math.round(u.damage * (baseRollMult + distBonusMult));
+
+          this.playStoneFx('fx_stun_shockwave', dest.x, dest.y - 10, {
+            targetSize: radius * 2,
+            alpha: 0.85,
+            duration: 300,
+            depth: 1320,
+          });
+          this.playStoneFx('fx_slam_amber', dest.x, dest.y - 16, {
+            targetSize: 88,
+            alpha: 0.8,
+            duration: 240,
+            depth: 1325,
+          });
+
+          for (const e of this.units) {
+            if (e.state === 'DEAD' || e.side === u.side) continue;
+            if (Math.hypot(e.x - dest.x, e.y - dest.y) <= radius) {
+              this.applyHit(u.side, u.ownerId, u.type, e, impactDmg, false);
+              if (this.isAlive(e)) {
+                this.applyStun(e, isLv2 ? 0.7 : 0.4);
+              }
+            }
+          }
+
+          this.deps.scene.time.delayedCall(220, () => {
+            if (u.state !== 'DEAD') {
+              u.isCastingSkill = false;
+              u.state = 'WALK';
+              u.statusText.setText('');
+              this.playUnitAnim(u, 'walk');
+            }
+          });
+        },
+      });
+    });
+
+    return true;
+  }
+
+  private tryWargodUppercut(u: Unit): boolean {
+    if (!this.isWargodType(u.type) || u.isCastingSkill || u.pounceCooldownTimer > 0) {
+      return false;
+    }
+    if (u.disarmedTimer > 0 || u.isRetreating || u.rerouteLane !== null) return false;
+
+    const target = this.findChargeTarget(u, 60, 200);
+    if (!target) return false;
+
+    const isLv2 = u.type === 'stone_wargod_lv2';
+    u.isCastingSkill = true;
+    u.pounceCooldownTimer = isLv2 ? 5.8 : 7.5;
+    u.state = 'CAST';
+    u.sprite.stop();
+    this.setUnitPoseFrame(u, 'skill_0');
+    u.sprite.setFlipX(target.x < u.x);
+    u.statusText.setText('👊 Chiến Thần!');
+
+    const startX = u.x;
+    const startY = u.y;
+    const dx = target.x - startX;
+    const dy = target.y - startY;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const dashDist = Math.max(16, dist - 34);
+    const dest = this.clampToAllowedCorridor(
+      u.lane,
+      startX,
+      startY,
+      startX + (dx / dist) * dashDist,
+      startY + (dy / dist) * dashDist
+    );
+
+    this.deps.scene.tweens.add({
+      targets: u,
+      x: dest.x,
+      y: dest.y,
+      duration: 180,
+      ease: 'Cubic.easeIn',
+      onUpdate: () => {
+        if (u.state !== 'DEAD') this.syncUnitVisuals(u);
+      },
+      onComplete: () => {
+        if (u.state === 'DEAD') return;
+        this.setUnitPoseFrame(u, 'skill_1');
+        this.playStoneFx('fx_wargod_uppercut', target.x, target.y - 26, {
+          targetSize: 108,
+          alpha: 0.95,
+          duration: 300,
+          flipX: dx < 0,
+          dy: -24,
+          depth: 1340,
+        });
+
+        if (target.state !== 'DEAD' && Math.hypot(target.x - dest.x, target.y - dest.y) <= 95) {
+          this.applyHit(u.side, u.ownerId, u.type, target, Math.round(u.damage * 2), false);
+
+          if (this.isAlive(target) && target.petrifyTimer <= 0) {
+            target.isBeingThrown = true;
+            target.state = 'CAST';
+            target.sprite.stop();
+            const landX = target.x;
+            const landY = target.y;
+            this.deps.scene.tweens.addCounter({
+              from: 0,
+              to: 1,
+              duration: 440,
+              ease: 'Sine.easeInOut',
+              onUpdate: (tw) => {
+                if (target.state === 'DEAD') return;
+                const t = tw.getValue() ?? 0;
+                target.x = landX;
+                target.y = landY - 4 * 78 * t * (1 - t);
+                this.syncUnitVisuals(target);
+              },
+              onComplete: () => {
+                if (target.state !== 'DEAD') {
+                  target.x = landX;
+                  target.y = landY;
+                  target.isBeingThrown = false;
+                  target.state = 'WALK';
+                  this.playUnitAnim(target, 'walk');
+                  this.syncUnitVisuals(target);
+                }
+
+                const aoeR = isLv2 ? 96 : 86;
+                this.playStoneFx('fx_slam_amber', landX, landY - 14, {
+                  targetSize: 112,
+                  alpha: 0.92,
+                  duration: 280,
+                  depth: 1325,
+                });
+                this.playStoneFx('fx_stun_shockwave', landX, landY - 8, {
+                  targetSize: aoeR * 2,
+                  alpha: 0.8,
+                  duration: 320,
+                  depth: 1320,
+                });
+
+                for (const e of this.units) {
+                  if (e.state === 'DEAD' || e.side === u.side) continue;
+                  if (Math.hypot(e.x - landX, e.y - landY) <= aoeR) {
+                    this.damageUnit(u.side, u.ownerId, e, 15);
+                    if (this.isAlive(e)) {
+                      this.applyStun(e, isLv2 ? 0.75 : 0.55);
+                    }
+                  }
+                }
+              },
+            });
+          }
+        }
+
+        this.deps.scene.time.delayedCall(260, () => {
+          if (u.state !== 'DEAD') {
+            u.isCastingSkill = false;
+            u.state = 'WALK';
+            u.statusText.setText('');
+            this.playUnitAnim(u, 'walk');
+          }
+        });
+      },
+    });
+    return true;
+  }
+
+  private isAlive(unit: Unit): boolean {
+    return unit.state !== 'DEAD';
   }
 }

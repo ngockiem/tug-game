@@ -1,7 +1,8 @@
 import {
-  BUILDABLE_BUILDING_TYPES,
   BUILDING_META,
   BuildingType,
+  FACTION_BUILDING_TYPES,
+  FactionId,
   getEffectiveBuildingCost,
   Lane,
   Side,
@@ -16,6 +17,7 @@ export interface CommanderEconomy {
   id: CommanderId;
   label: string;
   side: Side;
+  faction: FactionId;
   isBot: boolean;
   doctrine: BotDoctrine;
   gold: number;
@@ -97,8 +99,16 @@ interface BattlefieldIntel {
   enemyRangedByLane: Record<Lane, number>;
   enemyStealthTotal: number;
   enemyStealthByLane: Record<Lane, number>;
+  enemyDiveTotal: number;
+  enemyDiveByLane: Record<Lane, number>;
   enemyArmorTotal: number;
   enemyArmorByLane: Record<Lane, number>;
+  enemyMeleeHeavyTotal: number;
+  enemyMeleeHeavyByLane: Record<Lane, number>;
+  enemyStunThreatTotal: number;
+  enemyStunThreatByLane: Record<Lane, number>;
+  enemySiegeTotal: number;
+  enemySiegeByLane: Record<Lane, number>;
   deepThreatByLane: Record<Lane, number>;
   towerDangerByLane: Record<Lane, number>;
   laneEmergency: boolean;
@@ -109,41 +119,73 @@ const FRONTLINE_BUILDINGS: ReadonlySet<BuildingType> = new Set([
   'stables',
   'arena',
   'mythic_hall',
+  'stone_barracks',
+  'ape_cavern',
+  'boulder_foundry',
+  'wargod_citadel',
 ]);
 
 const RANGED_BUILDINGS: ReadonlySet<BuildingType> = new Set([
   'archery',
   'sanctuary',
   'workshop',
+  'flint_range',
+  'grove_altar',
+  'siege_platform',
 ]);
 
 const UNIT_COMBAT_WEIGHT: Record<UnitType, number> = {
   footman: 1.0,
   archer: 1.15,
-  priest: 1.4,
+  priest: 1.25,
   assassin: 1.5,
   rifleman: 1.95,
   cavalry: 2.15,
   knight: 2.25,
-  master_priest: 2.35,
+  master_priest: 2.05,
   brawler: 2.35,
   master_assassin: 2.75,
   cannon: 2.85,
   vanguard_cavalry: 3.25,
   spearman: 3.35,
   champion_brawler: 3.55,
+  cannon_lv2: 4.0,
   hero_spearman: 4.8,
+  stone_footman: 1.05,
+  stone_slinger: 1.15,
+  stone_mage: 1.35,
+  shale_stalker: 1.55,
+  stone_crossbowman: 2.1,
+  stone_ape: 2.3,
+  granite_guardian: 2.35,
+  stone_mage_lv2: 2.55,
+  boulder_roller: 2.45,
+  shale_stalker_lv2: 2.85,
+  siege_behemoth: 2.85,
+  stone_ape_lv2: 3.45,
+  stone_wargod: 3.45,
+  boulder_roller_lv2: 3.65,
+  siege_behemoth_lv2: 4.05,
+  stone_wargod_lv2: 4.8,
 };
 
 const BUILDING_WAVE_WEIGHT: Record<BuildingType, number> = {
   barracks: 1.1,
   archery: 1.25,
   assassin_guild: 1.55,
-  sanctuary: 1.45,
+  sanctuary: 1.4,
   stables: 2.15,
   arena: 2.35,
   workshop: 2.85,
   mythic_hall: 3.4,
+  stone_barracks: 1.15,
+  flint_range: 1.25,
+  shale_sanctuary: 1.55,
+  grove_altar: 1.55,
+  ape_cavern: 2.35,
+  boulder_foundry: 2.55,
+  siege_platform: 2.95,
+  wargod_citadel: 3.5,
 };
 
 export class BotController {
@@ -176,13 +218,21 @@ export class BotController {
     const enemyProjected: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
     const enemyRangedByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
     const enemyStealthByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
+    const enemyDiveByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
     const enemyArmorByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
+    const enemyMeleeHeavyByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
+    const enemyStunThreatByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
+    const enemySiegeByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
     const deepThreatByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
     const towerDangerByLane: Record<Lane, number> = { TOP: 0, BOTTOM: 0 };
 
     let enemyRangedTotal = 0;
     let enemyStealthTotal = 0;
+    let enemyDiveTotal = 0;
     let enemyArmorTotal = 0;
+    let enemyMeleeHeavyTotal = 0;
+    let enemyStunThreatTotal = 0;
+    let enemySiegeTotal = 0;
 
     for (const u of ctx.units) {
       const weight = UNIT_COMBAT_WEIGHT[u.type] ?? 1.0;
@@ -198,55 +248,114 @@ export class BotController {
         deepThreatByLane[u.lane] += weight;
       }
 
-      if (u.type === 'archer') {
+      if (u.type === 'archer' || u.type === 'stone_slinger') {
         enemyRangedByLane[u.lane] += 1.25;
         enemyRangedTotal += 1.25;
-      } else if (u.type === 'rifleman') {
-        enemyRangedByLane[u.lane] += 2.1;
-        enemyRangedTotal += 2.1;
-      } else if (u.type === 'priest') {
-        enemyRangedByLane[u.lane] += 1.45;
-        enemyRangedTotal += 1.45;
-      } else if (u.type === 'master_priest') {
-        enemyRangedByLane[u.lane] += 2.25;
-        enemyRangedTotal += 2.25;
-      } else if (u.type === 'cannon') {
-        enemyRangedByLane[u.lane] += 2.4;
-        enemyRangedTotal += 2.4;
+      } else if (u.type === 'rifleman' || u.type === 'stone_crossbowman') {
+        enemyRangedByLane[u.lane] += 2.15;
+        enemyRangedTotal += 2.15;
+      } else if (u.type === 'priest' || u.type === 'stone_mage') {
+        enemyRangedByLane[u.lane] += 1.35;
+        enemyRangedTotal += 1.35;
+      } else if (u.type === 'master_priest' || u.type === 'stone_mage_lv2') {
+        enemyRangedByLane[u.lane] += 2.15;
+        enemyRangedTotal += 2.15;
+        if (u.type === 'stone_mage_lv2') {
+          enemyStunThreatByLane[u.lane] += 1.2;
+          enemyStunThreatTotal += 1.2;
+        }
+      } else if (
+        u.type === 'cannon' ||
+        u.type === 'cannon_lv2' ||
+        u.type === 'siege_behemoth' ||
+        u.type === 'siege_behemoth_lv2'
+      ) {
+        const siegeVal = u.type === 'cannon_lv2' || u.type === 'siege_behemoth_lv2' ? 3.2 : 2.3;
+        enemyRangedByLane[u.lane] += siegeVal;
+        enemyRangedTotal += siegeVal;
+        enemySiegeByLane[u.lane] += siegeVal;
+        enemySiegeTotal += siegeVal;
       }
 
+      // Chỉ lính sát thủ phe Người mới thực sự có tàng hình (cần True Sight)
       if (u.type === 'assassin') {
-        enemyStealthByLane[u.lane] += 1.4;
-        enemyStealthTotal += 1.4;
+        enemyStealthByLane[u.lane] += 1.45;
+        enemyStealthTotal += 1.45;
+        enemyDiveByLane[u.lane] += 1.45;
+        enemyDiveTotal += 1.45;
       } else if (u.type === 'master_assassin') {
-        enemyStealthByLane[u.lane] += 2.6;
-        enemyStealthTotal += 2.6;
+        enemyStealthByLane[u.lane] += 2.65;
+        enemyStealthTotal += 2.65;
+        enemyDiveByLane[u.lane] += 2.65;
+        enemyDiveTotal += 2.65;
+      } else if (u.type === 'shale_stalker') {
+        enemyDiveByLane[u.lane] += 1.35;
+        enemyDiveTotal += 1.35;
+      } else if (u.type === 'shale_stalker_lv2') {
+        enemyDiveByLane[u.lane] += 2.4;
+        enemyDiveTotal += 2.4;
       }
 
-      if (u.type === 'footman') {
-        enemyArmorByLane[u.lane] += 0.7;
-        enemyArmorTotal += 0.7;
-      } else if (u.type === 'cavalry') {
+      if (u.type === 'footman' || u.type === 'stone_footman') {
+        enemyArmorByLane[u.lane] += 0.75;
+        enemyArmorTotal += 0.75;
+        enemyMeleeHeavyByLane[u.lane] += 0.7;
+        enemyMeleeHeavyTotal += 0.7;
+      } else if (u.type === 'cavalry' || u.type === 'stone_ape') {
         enemyArmorByLane[u.lane] += 1.4;
         enemyArmorTotal += 1.4;
-      } else if (u.type === 'vanguard_cavalry') {
+        enemyStunThreatByLane[u.lane] += u.type === 'cavalry' ? 1.5 : 0.7;
+        enemyStunThreatTotal += u.type === 'cavalry' ? 1.5 : 0.7;
+        enemyMeleeHeavyByLane[u.lane] += 1.0;
+        enemyMeleeHeavyTotal += 1.0;
+      } else if (u.type === 'vanguard_cavalry' || u.type === 'stone_ape_lv2') {
         enemyArmorByLane[u.lane] += 2.3;
         enemyArmorTotal += 2.3;
-      } else if (u.type === 'brawler') {
-        enemyArmorByLane[u.lane] += 1.3;
-        enemyArmorTotal += 1.3;
-      } else if (u.type === 'champion_brawler') {
-        enemyArmorByLane[u.lane] += 2.2;
-        enemyArmorTotal += 2.2;
-      } else if (u.type === 'knight') {
-        enemyArmorByLane[u.lane] += 2.1;
-        enemyArmorTotal += 2.1;
-      } else if (u.type === 'spearman') {
+        enemyStunThreatByLane[u.lane] += u.type === 'vanguard_cavalry' ? 2.2 : 1.2;
+        enemyStunThreatTotal += u.type === 'vanguard_cavalry' ? 2.2 : 1.2;
+        enemyMeleeHeavyByLane[u.lane] += 1.65;
+        enemyMeleeHeavyTotal += 1.65;
+      } else if (u.type === 'brawler' || u.type === 'boulder_roller') {
+        enemyArmorByLane[u.lane] += 1.4;
+        enemyArmorTotal += 1.4;
+        enemyStunThreatByLane[u.lane] += 1.35;
+        enemyStunThreatTotal += 1.35;
+        enemyMeleeHeavyByLane[u.lane] += 1.3;
+        enemyMeleeHeavyTotal += 1.3;
+      } else if (u.type === 'champion_brawler' || u.type === 'boulder_roller_lv2') {
+        enemyArmorByLane[u.lane] += 2.3;
+        enemyArmorTotal += 2.3;
+        enemyStunThreatByLane[u.lane] += 2.1;
+        enemyStunThreatTotal += 2.1;
+        enemyMeleeHeavyByLane[u.lane] += 2.1;
+        enemyMeleeHeavyTotal += 2.1;
+      } else if (u.type === 'knight' || u.type === 'granite_guardian') {
+        enemyArmorByLane[u.lane] += 2.15;
+        enemyArmorTotal += 2.15;
+        enemyMeleeHeavyByLane[u.lane] += 2.1;
+        enemyMeleeHeavyTotal += 2.1;
+        if (u.type === 'granite_guardian') {
+          enemyStunThreatByLane[u.lane] += 0.6;
+          enemyStunThreatTotal += 0.6;
+        }
+      } else if (u.type === 'spearman' || u.type === 'stone_wargod') {
         enemyArmorByLane[u.lane] += 2.85;
         enemyArmorTotal += 2.85;
-      } else if (u.type === 'hero_spearman') {
+        enemyMeleeHeavyByLane[u.lane] += 2.6;
+        enemyMeleeHeavyTotal += 2.6;
+        if (u.type === 'stone_wargod') {
+          enemyStunThreatByLane[u.lane] += 1.6;
+          enemyStunThreatTotal += 1.6;
+        }
+      } else if (u.type === 'hero_spearman' || u.type === 'stone_wargod_lv2') {
         enemyArmorByLane[u.lane] += 3.9;
         enemyArmorTotal += 3.9;
+        enemyMeleeHeavyByLane[u.lane] += 3.6;
+        enemyMeleeHeavyTotal += 3.6;
+        if (u.type === 'stone_wargod_lv2') {
+          enemyStunThreatByLane[u.lane] += 2.4;
+          enemyStunThreatTotal += 2.4;
+        }
       }
     }
 
@@ -261,38 +370,66 @@ export class BotController {
 
       enemyProjected[b.lane] += bw;
 
-      if (b.type === 'archery') {
+      if (b.type === 'archery' || b.type === 'flint_range') {
         const v = 1.55 * mult;
         enemyRangedByLane[b.lane] += v;
         enemyRangedTotal += v;
-      } else if (b.type === 'sanctuary') {
-        const v = 1.25 * mult;
+      } else if (b.type === 'sanctuary' || b.type === 'grove_altar') {
+        const v = 1.2 * mult;
         enemyRangedByLane[b.lane] += v;
         enemyRangedTotal += v;
-      } else if (b.type === 'workshop') {
+        if (b.type === 'grove_altar' && b.upgraded) {
+          enemyStunThreatByLane[b.lane] += 1.1;
+          enemyStunThreatTotal += 1.1;
+        }
+      } else if (b.type === 'workshop' || b.type === 'siege_platform') {
         const v = 1.9 * mult;
         enemyRangedByLane[b.lane] += v;
         enemyRangedTotal += v;
+        enemySiegeByLane[b.lane] += v;
+        enemySiegeTotal += v;
       } else if (b.type === 'assassin_guild') {
         const v = 1.65 * mult;
         enemyStealthByLane[b.lane] += v;
         enemyStealthTotal += v;
-      } else if (b.type === 'barracks') {
-        const v = b.upgraded ? 1.9 : 0.85;
+        enemyDiveByLane[b.lane] += v;
+        enemyDiveTotal += v;
+      } else if (b.type === 'shale_sanctuary') {
+        const v = 1.5 * mult;
+        enemyDiveByLane[b.lane] += v;
+        enemyDiveTotal += v;
+      } else if (b.type === 'barracks' || b.type === 'stone_barracks') {
+        const v = b.upgraded ? 1.95 : 0.85;
         enemyArmorByLane[b.lane] += v;
         enemyArmorTotal += v;
-      } else if (b.type === 'stables') {
+        enemyMeleeHeavyByLane[b.lane] += v;
+        enemyMeleeHeavyTotal += v;
+      } else if (b.type === 'stables' || b.type === 'ape_cavern') {
         const v = 1.45 * mult;
         enemyArmorByLane[b.lane] += v;
         enemyArmorTotal += v;
-      } else if (b.type === 'arena') {
-        const v = 1.35 * mult;
+        enemyMeleeHeavyByLane[b.lane] += v * 0.85;
+        enemyMeleeHeavyTotal += v * 0.85;
+        enemyStunThreatByLane[b.lane] += b.type === 'stables' ? 1.4 * mult : 0.8 * mult;
+        enemyStunThreatTotal += b.type === 'stables' ? 1.4 * mult : 0.8 * mult;
+      } else if (b.type === 'arena' || b.type === 'boulder_foundry') {
+        const v = 1.4 * mult;
         enemyArmorByLane[b.lane] += v;
         enemyArmorTotal += v;
-      } else if (b.type === 'mythic_hall') {
+        enemyMeleeHeavyByLane[b.lane] += v;
+        enemyMeleeHeavyTotal += v;
+        enemyStunThreatByLane[b.lane] += 1.3 * mult;
+        enemyStunThreatTotal += 1.3 * mult;
+      } else if (b.type === 'mythic_hall' || b.type === 'wargod_citadel') {
         const v = 2.6 * mult;
         enemyArmorByLane[b.lane] += v;
         enemyArmorTotal += v;
+        enemyMeleeHeavyByLane[b.lane] += v;
+        enemyMeleeHeavyTotal += v;
+        if (b.type === 'wargod_citadel') {
+          enemyStunThreatByLane[b.lane] += 1.6 * mult;
+          enemyStunThreatTotal += 1.6 * mult;
+        }
       }
     }
 
@@ -301,8 +438,8 @@ export class BotController {
       const hpRatio = st.maxHp > 0 ? Math.max(0, st.hp) / st.maxHp : 0;
       if (st.hp <= 0) {
         towerDangerByLane[st.lane] = 4.2;
-      } else if (hpRatio < 0.7) {
-        towerDangerByLane[st.lane] = (0.7 - hpRatio) * 5.2;
+      } else if (hpRatio < 0.72) {
+        towerDangerByLane[st.lane] = (0.72 - hpRatio) * 5.5;
       }
     }
 
@@ -321,8 +458,16 @@ export class BotController {
       enemyRangedByLane,
       enemyStealthTotal,
       enemyStealthByLane,
+      enemyDiveTotal,
+      enemyDiveByLane,
       enemyArmorTotal,
       enemyArmorByLane,
+      enemyMeleeHeavyTotal,
+      enemyMeleeHeavyByLane,
+      enemyStunThreatTotal,
+      enemyStunThreatByLane,
+      enemySiegeTotal,
+      enemySiegeByLane,
       deepThreatByLane,
       towerDangerByLane,
       laneEmergency,
@@ -353,39 +498,78 @@ export class BotController {
     const waveDeficit = intel.enemyProjected[lane] - intel.friendlyProjected[lane];
     let score =
       unitDeficit * 1.25 +
-      waveDeficit * 0.9 +
-      intel.deepThreatByLane[lane] * 1.65 +
+      waveDeficit * 0.95 +
+      intel.deepThreatByLane[lane] * 1.75 +
       intel.towerDangerByLane[lane];
 
     const sideLaneBuildings = ctx.buildings.filter((b) => b.side === side && b.lane === lane).length;
     if (sideLaneBuildings === 0) {
-      score += 4.0;
+      score += 4.2;
     }
 
     const outpost = ctx.outposts.find((op) => op.lane === lane);
-    if (outpost && outpost.ownerSide !== side && unitDeficit <= 3.0) {
-      score += 2.2;
+    if (outpost && outpost.ownerSide !== side && unitDeficit >= -3.5 && unitDeficit <= 3.5) {
+      score += 2.4;
     }
 
-    if (buildingType === 'assassin_guild') {
-      score += intel.enemyRangedByLane[lane] * 1.95 - intel.enemyArmorByLane[lane] * 0.5;
+    if (buildingType === 'assassin_guild' || buildingType === 'shale_sanctuary') {
+      score +=
+        intel.enemyRangedByLane[lane] * 2.0 +
+        intel.enemySiegeByLane[lane] * 1.3 -
+        intel.enemyArmorByLane[lane] * 0.45;
     } else if (buildingType === 'sanctuary') {
       const totalBattle = intel.friendlyPower[lane] + intel.enemyPower[lane];
-      score += intel.enemyStealthByLane[lane] * 2.5 + totalBattle * 0.35;
-    } else if (buildingType === 'archery' || buildingType === 'workshop') {
-      score += intel.enemyArmorByLane[lane] * 0.75;
+      score += intel.enemyStealthByLane[lane] * 2.6 + totalBattle * 0.35;
+    } else if (buildingType === 'grove_altar') {
+      // Thạch Pháp Sư ưu tiên đường có nhiều đồng minh trâu bò để buff giáp và đông địch để tung tường Sóng Đá choáng 0.6s (40 sát thương)
+      const laneFrontline = ctx.buildings.filter(
+        (b) => b.side === side && b.lane === lane && FRONTLINE_BUILDINGS.has(b.type)
+      ).length;
+      score +=
+        intel.enemyStealthByLane[lane] * 2.4 +
+        laneFrontline * 0.95 +
+        intel.enemyPower[lane] * 0.35;
+    } else if (
+      buildingType === 'archery' ||
+      buildingType === 'workshop' ||
+      buildingType === 'flint_range' ||
+      buildingType === 'siege_platform'
+    ) {
+      score += intel.enemyArmorByLane[lane] * 0.85;
+      if (buildingType === 'workshop' || buildingType === 'siege_platform') {
+        const laneFrontline = ctx.buildings.filter(
+          (b) => b.side === side && b.lane === lane && FRONTLINE_BUILDINGS.has(b.type)
+        ).length;
+        if (laneFrontline === 0) score -= 2.2;
+      }
     } else if (buildingType === 'stables') {
       const laneStables = ctx.buildings.filter(
         (b) => b.side === side && b.lane === lane && b.type === 'stables'
       ).length;
-      if (laneStables === 1) score += 2.6; // Kích hoạt Húc 2 Kỵ Binh cùng đường
+      if (laneStables === 1) score += 2.6;
+      score += intel.enemySiegeByLane[lane] * 0.9;
+    } else if (buildingType === 'ape_cavern') {
+      score +=
+        intel.enemyRangedByLane[lane] * 1.15 +
+        intel.enemySiegeByLane[lane] * 1.1 -
+        intel.enemyMeleeHeavyByLane[lane] * 0.55;
+    } else if (buildingType === 'boulder_foundry') {
+      // Cự Thạch Cầu kháng choáng & lăn phá đội hình cụm / tầm xa / xe pháo
+      score +=
+        intel.enemyStunThreatByLane[lane] * 1.15 +
+        intel.enemyRangedByLane[lane] * 0.95 +
+        intel.enemySiegeByLane[lane] * 0.95;
     } else if (buildingType === 'arena') {
       const laneAlliedMelee = ctx.buildings.filter(
         (b) => b.side === side && b.lane === lane && FRONTLINE_BUILDINGS.has(b.type)
       ).length;
       if (laneAlliedMelee >= 1 && intel.enemyRangedByLane[lane] >= 1.5) score += 2.1;
-    } else if (buildingType === 'mythic_hall') {
-      score += intel.enemyStealthByLane[lane] * 1.6 + intel.enemyArmorByLane[lane] * 0.85;
+      score += intel.enemyStunThreatByLane[lane] * 0.9;
+    } else if (buildingType === 'mythic_hall' || buildingType === 'wargod_citadel') {
+      score +=
+        intel.enemyStealthByLane[lane] * 1.65 +
+        intel.enemyArmorByLane[lane] * 0.85 +
+        intel.enemyDiveByLane[lane] * 0.65;
     }
 
     return score;
@@ -400,7 +584,7 @@ export class BotController {
     const topScore = this.scoreLaneNeed(cmd.side, 'TOP', buildingType, intel, ctx);
     const bottomScore = this.scoreLaneNeed(cmd.side, 'BOTTOM', buildingType, intel, ctx);
 
-    if (Math.abs(topScore - bottomScore) >= 0.65) {
+    if (Math.abs(topScore - bottomScore) >= 0.55) {
       return topScore > bottomScore ? 'TOP' : 'BOTTOM';
     }
 
@@ -419,22 +603,24 @@ export class BotController {
     intel: BattlefieldIntel,
     ctx: BotWorldContext
   ) {
-    if (myBuildings.length < 2) return;
+    if (myBuildings.length === 0) return;
 
-    // Ưu tiên đảo cánh rõ rệt hơn khi sắp tới đợt ra quân
-    const minGain = ctx.waveTimer <= 5.0 ? 1.85 : 2.45;
+    const maxDeepThreat = Math.max(intel.deepThreatByLane.TOP, intel.deepThreatByLane.BOTTOM);
+    // Phản ứng nhanh hơn khi sắp tới đợt ra quân hoặc nhà đang bị ép sâu
+    const minGain = maxDeepThreat >= 3.2 ? 1.5 : ctx.waveTimer <= 5.0 ? 1.75 : 2.35;
     let bestBuilding: BotBuildingView | null = null;
     let bestGain = minGain;
 
     for (const b of myBuildings) {
       const otherLane: Lane = b.lane === 'TOP' ? 'BOTTOM' : 'TOP';
-      const currentNeed = this.scoreLaneNeed(cmd.side, b.lane, b.type, intel, ctx);
-      const otherNeed = this.scoreLaneNeed(cmd.side, otherLane, b.type, intel, ctx);
-      const gain = otherNeed - currentNeed;
-
       const sideCurrentCount = ctx.buildings.filter(
         (x) => x.side === cmd.side && x.lane === b.lane
       ).length;
+      if (myBuildings.length < 2 && sideCurrentCount <= 1) continue;
+
+      const currentNeed = this.scoreLaneNeed(cmd.side, b.lane, b.type, intel, ctx);
+      const otherNeed = this.scoreLaneNeed(cmd.side, otherLane, b.type, intel, ctx);
+      const gain = otherNeed - currentNeed;
 
       // Không bỏ trống hoàn toàn cánh đang bị ép
       if (sideCurrentCount <= 1 && (intel.enemyPower[b.lane] > 1.2 || intel.deepThreatByLane[b.lane] > 0)) {
@@ -483,38 +669,69 @@ export class BotController {
   ): number {
     const sideFrontline = sideBuildings.filter((b) => FRONTLINE_BUILDINGS.has(b.type)).length;
     const sideBackline = sideBuildings.filter((b) => RANGED_BUILDINGS.has(b.type)).length;
-    const sideAssassinCount = ctx.getSideBuildingCount(cmd.side, 'assassin_guild');
-    const sideSanctuaryCount = ctx.getSideBuildingCount(cmd.side, 'sanctuary');
+    const isStone = cmd.faction === 'STONE';
+    const assassinType: BuildingType = isStone ? 'shale_sanctuary' : 'assassin_guild';
+    const supportType: BuildingType = isStone ? 'grove_altar' : 'sanctuary';
+    const archeryType: BuildingType = isStone ? 'flint_range' : 'archery';
+    const barracksType: BuildingType = isStone ? 'stone_barracks' : 'barracks';
+    const mythicType: BuildingType = isStone ? 'wargod_citadel' : 'mythic_hall';
+    const siegeType: BuildingType = isStone ? 'siege_platform' : 'workshop';
+
+    const sideAssassinCount =
+      ctx.getSideBuildingCount(cmd.side, 'assassin_guild') +
+      ctx.getSideBuildingCount(cmd.side, 'shale_sanctuary');
+    const sideSanctuaryCount =
+      ctx.getSideBuildingCount(cmd.side, 'sanctuary') +
+      ctx.getSideBuildingCount(cmd.side, 'grove_altar');
+    const sideMythicCount =
+      ctx.getSideBuildingCount(cmd.side, 'mythic_hall') +
+      ctx.getSideBuildingCount(cmd.side, 'wargod_citadel');
     const sideStablesCount = ctx.getSideBuildingCount(cmd.side, 'stables');
-    const myArcheryCount = myBuildings.filter((b) => b.type === 'archery').length;
-    const mySanctuaryCount = myBuildings.filter((b) => b.type === 'sanctuary').length;
+    const sideBoulderCount = ctx.getSideBuildingCount(cmd.side, 'boulder_foundry');
+    const myArcheryCount = myBuildings.filter((b) => b.type === archeryType).length;
+    const mySanctuaryCount = myBuildings.filter((b) => b.type === supportType).length;
     const myMeleeCount = myBuildings.filter(
-      (b) => FRONTLINE_BUILDINGS.has(b.type) || b.type === 'assassin_guild'
+      (b) => FRONTLINE_BUILDINGS.has(b.type) || b.type === assassinType
     ).length;
 
     const basePower: Record<BuildingType, number> = {
       barracks: 42,
       archery: 46,
       assassin_guild: 42,
-      sanctuary: 54,
+      sanctuary: 52,
       stables: 72,
       arena: 74,
-      workshop: 128,
-      mythic_hall: 142,
+      workshop: 132,
+      mythic_hall: 146,
+      stone_barracks: 44,
+      flint_range: 46,
+      shale_sanctuary: 44,
+      grove_altar: 54,
+      ape_cavern: 76,
+      boulder_foundry: 80,
+      siege_platform: 134,
+      wargod_citadel: 146,
     };
 
     let value = basePower[type];
 
     // Thưởng nâng cấp nhà Lv1 -> ★Lv2 (vừa tăng vọt chất lượng quân vừa không tốn thêm ô đất)
     if (hasMyLv1) {
-      if (type === 'barracks') value += 52;
+      if (type === 'barracks') value += 54;
+      else if (type === 'stone_barracks') value += 56;
       else if (type === 'archery') value += 70;
+      else if (type === 'flint_range') value += 82;
       else if (type === 'assassin_guild') value += 72;
+      else if (type === 'shale_sanctuary') value += 78;
       else if (type === 'sanctuary') value += 62;
-      else if (type === 'stables') value += 72;
-      else if (type === 'arena') value += 70;
-      else if (type === 'mythic_hall') value += 88;
-      else value += 28;
+      else if (type === 'grove_altar') value += 78;
+      else if (type === 'stables') value += 74;
+      else if (type === 'ape_cavern') value += 78;
+      else if (type === 'arena') value += 76;
+      else if (type === 'boulder_foundry') value += 80;
+      else if (type === 'workshop' || type === 'siege_platform') value += 84;
+      else if (type === 'mythic_hall' || type === 'wargod_citadel') value += 92;
+      else value += 42;
     }
 
     // Khắc chế đội hình địch theo thời gian thực
@@ -528,6 +745,7 @@ export class BotController {
       if (rangedVsArmorRatio >= 0.44 && intel.enemyRangedTotal >= 1.5) {
         value += 36;
       }
+      if (intel.enemySiegeTotal >= 2.0) value += 28;
       if (hasMyLv1 && intel.enemyRangedTotal >= 2.8) {
         value += 30;
       }
@@ -537,66 +755,172 @@ export class BotController {
       if (sideAssassinCount >= 2 && intel.enemyRangedTotal < 6.5) {
         value -= 36;
       }
+    } else if (type === 'shale_sanctuary') {
+      // Thạch Vệ Ẩn Ảnh lướt bóng qua hàng tank, chém 40/70 dmg + đâm x2/x2.6 hồi chiêu khi kết liễu
+      const rangedVsArmorRatio =
+        intel.enemyRangedTotal / Math.max(1, intel.enemyRangedTotal + intel.enemyArmorTotal);
+
+      if (sideFrontline === 0) {
+        value -= 34;
+      }
+      if (intel.enemyRangedTotal >= 1.8) {
+        value += 30 + Math.min(82, intel.enemyRangedTotal * 11.5);
+      }
+      if (intel.enemySiegeTotal >= 1.8) value += 28;
+      if (rangedVsArmorRatio >= 0.42 && intel.enemyRangedTotal >= 1.6) {
+        value += 28;
+      }
+      if (hasMyLv1 && (intel.enemyRangedTotal >= 2.0 || ctx.matchElapsedSec >= 85)) {
+        value += 42;
+      }
+      if (intel.enemyMeleeHeavyTotal >= 4.5 && intel.enemyRangedTotal < 1.5) {
+        value -= 16;
+      }
+      if (sideAssassinCount >= 2 && intel.enemyRangedTotal < 6.5) {
+        value -= 36;
+      }
     } else if (type === 'sanctuary') {
-      const sideMythicCount = ctx.getSideBuildingCount(cmd.side, 'mythic_hall');
       if (intel.enemyStealthTotal >= 1.2 && sideSanctuaryCount === 0 && sideMythicCount === 0) {
         value += 88;
       } else if (intel.enemyStealthTotal >= 2.5 && sideSanctuaryCount + sideMythicCount <= 1) {
         value += 44;
       }
       if (sideSanctuaryCount === 0 && sideFrontline >= 2) {
-        value += 32;
+        value += 30;
       }
       if (myArcheryCount >= 1 && mySanctuaryCount === 0) {
-        value += 26;
+        value += 24;
+      }
+      if (sideSanctuaryCount >= 2) {
+        value -= 46;
+      }
+    } else if (type === 'grove_altar') {
+      // Thạch Pháp Sư: True Sight + buff giáp/hồi máu cho dàn tank, lên ★Lv2 có Tường Sóng Đá lướt 55px choáng 0.6s (40 dmg)
+      if (intel.enemyStealthTotal >= 1.2 && sideSanctuaryCount === 0 && sideMythicCount === 0) {
+        value += 86;
+      } else if (intel.enemyStealthTotal >= 2.5 && sideSanctuaryCount + sideMythicCount <= 1) {
+        value += 42;
+      }
+      if (sideFrontline === 0) {
+        value -= 32;
+      } else if (sideSanctuaryCount === 0 && sideFrontline >= 1) {
+        value += 32;
+      }
+      if (
+        hasMyLv1 &&
+        (intel.enemyPower.TOP + intel.enemyPower.BOTTOM >= 5.5 ||
+          intel.enemyRangedTotal >= 2.5 ||
+          ctx.matchElapsedSec >= 85)
+      ) {
+        value += 54;
       }
       if (sideSanctuaryCount >= 2) {
         value -= 46;
       }
     } else if (type === 'archery') {
       if (sideBackline === 0) value += 30;
-      if (hasMyLv1 && intel.enemyArmorTotal >= 3.2) {
-        value += 42; // Lên Súng Trường bắn xuyên giáp
+      if (hasMyLv1 && intel.enemyArmorTotal >= 3.0) {
+        value += 42;
       }
       if (cmd.hasFireArrows && !hasMyLv1) value += 22;
+    } else if (type === 'flint_range') {
+      // Thạch Cung Thủ ★Lv2 (nỏ bắn 2 phát, xuyên giáp nặng 1.36x) là chủ lực chống giáp hạng nặng của phe Đá
+      if (sideBackline === 0) value += 32;
+      if (myArcheryCount === 0 && sideFrontline >= 1) value += 26;
+      if (hasMyLv1 && (intel.enemyArmorTotal >= 2.0 || ctx.matchElapsedSec >= 80)) {
+        value += 64;
+      } else if (!hasMyLv1 && intel.enemyArmorTotal >= 3.2 && myArcheryCount === 0) {
+        value += 28;
+      }
+      if (intel.enemyRangedTotal >= 2.0 && !hasMyLv1) {
+        value += 14;
+      }
     } else if (type === 'barracks') {
-      if (sideFrontline === 0) value += 58;
+      if (sideFrontline === 0) value += 62;
       else if (sideFrontline < sideBackline) value += 28;
+      if (hasMyLv1 && intel.enemyRangedTotal < 4.0) value += 22;
+    } else if (type === 'stone_barracks') {
+      // Thạch Binh Lv1 kháng bắn xa 10%; Cự Thạch Vệ ★Lv2 máu 620 giáp 9 sát thương 20 + choáng 15%
+      if (sideFrontline === 0) value += 66;
+      else if (sideFrontline < sideBackline) value += 28;
+      if (hasMyLv1) {
+        value += 28;
+        if (intel.enemyMeleeHeavyTotal >= 1.8 || sideBackline >= 1) {
+          value += 18;
+        }
+      }
     } else if (type === 'stables') {
       if (sideFrontline <= sideBackline) value += 26;
-      if (sideStablesCount === 1) value += 34; // Phối hợp bộ đôi Kỵ Binh kích hoạt Húc
+      if (sideStablesCount === 1) value += 34;
+      if (intel.enemySiegeTotal >= 2.0) value += 24;
+      if (cmd.doctrine === 'VANGUARD') value += 14;
+    } else if (type === 'ape_cavern') {
+      // Thạch Vượn nhảy bổ nhận +1 giáp/địch trúng đòn & hóa đá hồi máu theo hồi chiêu 25s/20s
+      if (sideFrontline <= sideBackline) value += 28;
+      if (intel.enemyRangedTotal >= 1.6) value += 30;
+      if (intel.enemySiegeTotal >= 1.8) value += 24;
+      if (hasMyLv1) value += 34;
+      if (intel.enemyMeleeHeavyTotal >= 6.5 && intel.enemyRangedTotal < 1.8) {
+        value -= 12;
+      }
       if (cmd.doctrine === 'VANGUARD') value += 14;
     } else if (type === 'arena') {
       if (sideFrontline <= sideBackline) value += 24;
-      if (myMeleeCount >= 1 && intel.enemyRangedTotal >= 2.0) value += 34;
+      if (myMeleeCount >= 1 && intel.enemyRangedTotal >= 2.0) value += 32;
+      if (intel.enemyStunThreatTotal >= 2.0) value += 24;
       if (cmd.doctrine === 'TACTICAL') value += 12;
-    } else if (type === 'workshop') {
-      if (intel.enemyArmorTotal >= 3.8 || intel.enemyRangedTotal >= 4.5) value += 40;
-      if (sideFrontline < 2) value -= 24;
-    } else if (type === 'mythic_hall') {
-      if (intel.enemyArmorTotal >= 3.0) value += 34;
-      if (intel.enemyStealthTotal >= 1.5) value += 28;
-      if (sideFrontline <= sideBackline) value += 24;
+    } else if (type === 'boulder_foundry') {
+      // Cự Thạch Cầu miễn nhiễm choáng, lăn 185/190px mở giao tranh diện rộng
+      if (sideFrontline <= sideBackline) value += 30;
+      if (intel.enemyStunThreatTotal >= 1.6) value += 36;
+      if (intel.enemyRangedTotal >= 1.8 || intel.enemySiegeTotal >= 1.8) value += 30;
+      if (sideBoulderCount === 0 && sideFrontline >= 1) value += 22;
+      if (hasMyLv1) value += 24;
+      if (cmd.doctrine === 'TACTICAL' || cmd.doctrine === 'VANGUARD') value += 10;
+    } else if (type === 'workshop' || type === 'siege_platform') {
+      if (intel.enemyArmorTotal >= 3.2 || intel.enemyRangedTotal >= 3.8) value += 48;
+      if (ownerCount === 0 && sideFrontline >= 2) value += 64;
+      if (hasMyLv1) value += 56;
+      if (sideFrontline < 2) value -= 28;
+    } else if (type === 'mythic_hall' || type === 'wargod_citadel') {
+      if (intel.enemyArmorTotal >= 2.8) value += 38;
+      if (intel.enemyStealthTotal >= 1.5) value += 32;
+      if (ownerCount === 0 && myBuildings.length >= 2) value += 68;
+      if (hasMyLv1) value += 58;
+      if (sideFrontline <= sideBackline) value += 26;
     }
 
     // Cân bằng đội hình toàn đội
     if (sideFrontline === 0 && FRONTLINE_BUILDINGS.has(type)) {
-      value += 48;
+      value += 54;
     }
     if (sideBackline === 0 && sideBuildings.length >= 1 && RANGED_BUILDINGS.has(type)) {
-      value += 26;
+      value += 28;
     }
 
     // Hạn chế spam nhà bị lạm phát +20% cộng dồn nếu chưa nâng cấp
-    if (ownerCount >= 2 && !hasMyLv1 && type !== 'mythic_hall' && type !== 'workshop') {
+    if (ownerCount >= 2 && !hasMyLv1 && type !== mythicType && type !== siegeType) {
       value *= 0.7;
     } else if (ownerCount >= 3) {
       value *= 0.62;
     }
 
-    if (cmd.doctrine === 'VANGUARD' && (type === 'stables' || type === 'barracks' || type === 'mythic_hall')) {
+    if (
+      cmd.doctrine === 'VANGUARD' &&
+      (type === 'stables' ||
+        type === barracksType ||
+        type === mythicType ||
+        type === 'ape_cavern' ||
+        type === 'boulder_foundry')
+    ) {
       value += 8;
-    } else if (cmd.doctrine === 'TACTICAL' && (type === 'archery' || type === 'assassin_guild' || type === 'sanctuary')) {
+    } else if (
+      cmd.doctrine === 'TACTICAL' &&
+      (type === archeryType ||
+        type === assassinType ||
+        type === supportType ||
+        type === 'boulder_foundry')
+    ) {
       value += 8;
     }
 
@@ -661,11 +985,13 @@ export class BotController {
         (s) => s.side === cmd.side && s.unlocked && !s.hasBuilding
       ).length;
 
-      // 2. Chỉ nghiên cứu Cung Lửa (170g) khi có Nhà Vinh Danh VÀ vẫn còn Cung Thủ Lv1
-      const myHasSanctuary = myBuildings.some((b) => b.type === 'sanctuary');
-      const myHasLv1Archery = myBuildings.some((b) => b.type === 'archery' && !b.upgraded);
-      if (myHasSanctuary && myHasLv1Archery && !cmd.hasFireArrows && cmd.gold >= 170) {
-        if (ctx.onResearchFireArrows(cmd.id)) continue;
+      // 2. Chỉ nghiên cứu Cung Lửa (170g) khi là phe Nhân Loại có Nhà Vinh Danh VÀ còn Cung Thủ Lv1
+      if (cmd.faction === 'HUMAN') {
+        const myHasSanctuary = myBuildings.some((b) => b.type === 'sanctuary');
+        const myHasLv1Archery = myBuildings.some((b) => b.type === 'archery' && !b.upgraded);
+        if (myHasSanctuary && myHasLv1Archery && !cmd.hasFireArrows && cmd.gold >= 170) {
+          if (ctx.onResearchFireArrows(cmd.id)) continue;
+        }
       }
 
       // 3. Nâng Cấp Quân cá nhân (Lv1 -> Lv2: 260g, Lv2 -> Lv3: 420g) để mở khóa lính cấp cao
@@ -692,21 +1018,21 @@ export class BotController {
         }
 
         // Chỉ gom vàng ngắn hạn khi sắp đủ tiền nâng cấp quân
-        const saveWindow = cmd.castleTier === 1 ? 42 : 52;
+        const saveWindow = cmd.castleTier === 1 ? 45 : 75;
         if (
           readyForTier &&
           !intel.laneEmergency &&
-          ctx.waveTimer > 2.8 &&
+          ctx.waveTimer > 2.4 &&
           tierCost - cmd.gold <= saveWindow
         ) {
           return;
         }
       }
 
-      // 4. Đánh giá tất cả các nhà đã mở khóa theo Cấp Quân cá nhân
-      const candidates = BUILDABLE_BUILDING_TYPES.filter(
-        (t) => cmd.castleTier >= BUILDING_META[t].requiredCastleTier
-      ).map((type) => {
+      // 4. Đánh giá tất cả các nhà thuộc faction của Bot đã mở khóa theo Cấp Quân cá nhân
+      const candidates = FACTION_BUILDING_TYPES[cmd.faction]
+        .filter((t) => cmd.castleTier >= BUILDING_META[t].requiredCastleTier)
+        .map((type) => {
         const ownerCount = ctx.getOwnerBuildingCount(cmd.id, type);
         const hasMyLv1 = myBuildings.some((b) => b.type === type && !b.upgraded);
         const price = getEffectiveBuildingCost(BUILDING_META[type].cost, ownerCount);
@@ -728,12 +1054,12 @@ export class BotController {
       const bestOverall = candidates[0];
       if (!bestOverall) return;
 
-      // 5. Từ 08:20 (mapCastleTier >= 3), chủ động mua thêm ô mở rộng (600g) khi gần cạn ô đất
-      if (ctx.mapCastleTier >= 3 && emptyUnlockedSlots <= 1 && cmd.gold >= 600) {
+      // 5. Từ 08:20 (mapCastleTier >= 3), chủ động mua thêm ô mở rộng (600g) khi hết ô hoặc toàn bộ nhà đã nâng cấp
+      if (ctx.mapCastleTier >= 3 && emptyUnlockedSlots === 0 && cmd.gold >= 600) {
         const hasCheapUpgrade = candidates.some(
           (c) => c.hasMyLv1 && cmd.gold >= c.price && c.price <= 450
         );
-        if (emptyUnlockedSlots === 0 && !hasCheapUpgrade) {
+        if (!hasCheapUpgrade) {
           const expSlot = ctx.slots.find(
             (s) => s.side === cmd.side && s.isExpansion && !s.unlocked && !s.hasBuilding
           );
@@ -768,11 +1094,12 @@ export class BotController {
         return;
       }
 
-      // 7. Nếu lựa chọn tốt nhất chỉ thiếu một ít vàng và chưa sát giờ ra quân, chờ gom đủ
+      // 7. Nếu lựa chọn tốt nhất chỉ thiếu một ít vàng và chưa sát giờ ra quân, chờ gom đủ (nới rộng cho nhà Tier 3)
+      const waitGoldCap = bestOverall.price >= 260 ? 85 : 46;
       if (
         cmd.gold < bestOverall.price &&
-        bestOverall.price - cmd.gold <= 38 &&
-        ctx.waveTimer > 2.6 &&
+        bestOverall.price - cmd.gold <= waitGoldCap &&
+        ctx.waveTimer > 2.2 &&
         !intel.laneEmergency
       ) {
         return;
@@ -784,9 +1111,9 @@ export class BotController {
       const chosen = affordable[0];
       if (
         chosen.type !== bestOverall.type &&
-        chosen.score < bestOverall.score * 0.72 &&
-        bestOverall.price - cmd.gold <= 48 &&
-        ctx.waveTimer > 3.2 &&
+        chosen.score < bestOverall.score * 0.78 &&
+        bestOverall.price - cmd.gold <= waitGoldCap + 10 &&
+        ctx.waveTimer > 2.8 &&
         !intel.laneEmergency
       ) {
         return;

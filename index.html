@@ -25,13 +25,69 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       background: #161c28;
-      padding: 8px 18px;
+      padding: 7px 12px;
       border-radius: 10px 10px 0 0;
       border: 1px solid #2b3549;
-      font-size: 13px;
+      font-size: 12px;
     }
-    .gold-badge { color: #fbbf24; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+    .hud-side-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      flex-shrink: 0;
+      gap: 4px;
+    }
+    #match-status {
+      flex: 1;
+      min-width: 0;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .gold-badge { color: #fbbf24; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; margin-left: 4px; white-space: nowrap; }
+    .faction-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px 3px;
+      background: #0f1520;
+      border: 1px solid #2b3549;
+      border-radius: 6px;
+      vertical-align: middle;
+    }
+    .faction-lbl {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #94a3b8;
+      padding: 0 3px;
+      white-space: nowrap;
+    }
+    .faction-btn {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .faction-btn:hover { color: #f8fafc; }
+    .faction-btn.active {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .faction-btn.active.is-stone {
+      background: #b45309;
+      color: #fef3c7;
+    }
     #game-container {
       border-left: 1px solid #2b3549;
       border-right: 1px solid #2b3549;
@@ -314,19 +370,273 @@
       text-overflow: ellipsis;
       padding-left: 2px;
     }
+    #game-stage {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+    }
+    #faction-picker-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(9, 13, 22, 0.84);
+      backdrop-filter: blur(6px);
+      line-height: 1.4;
+      padding: 18px;
+    }
+    #faction-picker-overlay.is-hidden {
+      display: none;
+    }
+    .picker-header {
+      text-align: center;
+    }
+    .picker-title {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #f8fafc;
+      text-shadow: 0 3px 12px rgba(0, 0, 0, 0.7);
+    }
+    .picker-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+    .picker-bots-panel {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 10px 16px;
+    }
+    .picker-bot-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      min-width: 200px;
+    }
+    .picker-bot-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+    .picker-bot-title.is-ally { color: #93c5fd; }
+    .picker-bot-title.is-enemy { color: #fca5a5; }
+    .picker-bot-btns {
+      display: flex;
+      gap: 4px;
+      background: #0b111d;
+      border: 1px solid #2b3549;
+      border-radius: 8px;
+      padding: 3px;
+    }
+    .bot-faction-btn {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .bot-faction-btn:hover { color: #f8fafc; }
+    .bot-faction-btn.active {
+      background: #475569;
+      color: #f8fafc;
+    }
+    .bot-faction-btn.active.is-human {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .bot-faction-btn.active.is-stone {
+      background: #b45309;
+      color: #fef3c7;
+    }
+    .picker-grid {
+      display: flex;
+      gap: 24px;
+      align-items: stretch;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .picker-btn {
+      width: 310px;
+      padding: 16px 20px;
+      border-radius: 14px;
+      border: 2px solid #334155;
+      background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+      color: #f8fafc;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      text-align: center;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.48);
+      transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease, box-shadow 160ms ease;
+    }
+    .picker-btn.is-human:hover {
+      transform: translateY(-4px);
+      border-color: #60a5fa;
+      box-shadow: 0 18px 36px rgba(37, 99, 235, 0.32);
+    }
+    .picker-btn.is-stone {
+      border-color: rgba(217, 119, 6, 0.55);
+      background: linear-gradient(180deg, #27221d 0%, #14110f 100%);
+    }
+    .picker-btn.is-stone:hover {
+      transform: translateY(-4px);
+      border-color: #fbbf24;
+      box-shadow: 0 18px 36px rgba(245, 158, 11, 0.3);
+    }
+    .picker-visual {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 10px;
+      height: 88px;
+    }
+    .picker-building-img {
+      width: 82px;
+      height: 82px;
+      object-fit: contain;
+      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.7));
+    }
+    .picker-unit-img {
+      width: 56px;
+      height: 56px;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.75));
+    }
+    .picker-name {
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .picker-btn.is-human .picker-name { color: #93c5fd; }
+    .picker-btn.is-stone .picker-name { color: #fcd34d; }
+    .picker-desc {
+      font-size: 12.5px;
+      color: #cbd5e1;
+      line-height: 1.45;
+    }
+    .picker-cta {
+      margin-top: 4px;
+      padding: 7px 18px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .picker-btn.is-stone .picker-cta {
+      background: #d97706;
+      color: #fffbeb;
+    }
     @media (prefers-reduced-motion: reduce) {
-      .icon-card, .icon-card-img, .cmd-hp-fill { transition: none; }
+      .icon-card, .icon-card-img, .cmd-hp-fill, .picker-btn { transition: none; }
     }
   </style>
 </head>
 <body>
   <div id="hud-top">
-    <div>🛡️ <b>Phe Trái (Cấp Quân <span id="tier-text">1</span>)</b> — <span class="gold-badge">💰 <span id="gold-text">220</span> Vàng</span> <span id="castle-tier-badge" style="margin-left:8px;color:#93c5fd;font-size:12px;">🏰 Nhà Chính Lv1 (06:00 → Lv2)</span></div>
-    <div id="match-status">Kéo chuột trái hoặc bấm W / A / X / D để di chuyển camera • Chọn ô đất ở 2 góc căn cứ để xây nhà</div>
-    <div>🤖 <b>Phe Phải (Bot - Cấp <span id="bot-tier-text">1</span>)</b></div>
+    <div class="hud-side-group">
+      <span>🛡️ <b>Trái Lv<span id="tier-text">1</span></b></span>
+      <span class="faction-switch" title="Phe của Bạn">
+        <span class="faction-lbl">Bạn</span>
+        <button type="button" class="faction-btn" data-cmd="PLAYER" data-faction="HUMAN">Người</button>
+        <button type="button" class="faction-btn is-stone" data-cmd="PLAYER" data-faction="STONE">Đá</button>
+      </span>
+      <span class="faction-switch" title="Phe Bot Đồng Minh">
+        <span class="faction-lbl">ĐM</span>
+        <button type="button" class="faction-btn" data-cmd="ALLY_BOT" data-faction="HUMAN">Người</button>
+        <button type="button" class="faction-btn is-stone" data-cmd="ALLY_BOT" data-faction="STONE">Đá</button>
+      </span>
+      <span class="gold-badge">💰 <span id="gold-text">220</span>g</span>
+      <span id="castle-tier-badge" style="margin-left:4px;color:#93c5fd;font-size:11.5px;white-space:nowrap;">🏰 Nhà Chính Lv1 (06:00 → Lv2)</span>
+    </div>
+    <div id="match-status">Kéo chuột hoặc bấm W / A / X / D • Chọn ô đất ở 2 góc để xây nhà</div>
+    <div class="hud-side-group">
+      <span>🤖 <b>Phải Lv<span id="bot-tier-text">1</span></b></span>
+      <span class="faction-switch" title="Phe Bot Địch 1">
+        <span class="faction-lbl">Đ1</span>
+        <button type="button" class="faction-btn" data-cmd="ENEMY_BOT_1" data-faction="HUMAN">Người</button>
+        <button type="button" class="faction-btn is-stone" data-cmd="ENEMY_BOT_1" data-faction="STONE">Đá</button>
+      </span>
+      <span class="faction-switch" title="Phe Bot Địch 2">
+        <span class="faction-lbl">Đ2</span>
+        <button type="button" class="faction-btn" data-cmd="ENEMY_BOT_2" data-faction="HUMAN">Người</button>
+        <button type="button" class="faction-btn is-stone" data-cmd="ENEMY_BOT_2" data-faction="STONE">Đá</button>
+      </span>
+    </div>
   </div>
 
-  <div id="game-container"></div>
+  <div id="game-stage">
+    <div id="game-container"></div>
+    <div id="faction-picker-overlay">
+      <div class="picker-header">
+        <div class="picker-title">⚔️ CHỌN PHE CHIẾN ĐẤU (2v2)</div>
+        <div class="picker-sub">Mỗi người chơi &amp; từng Bot đều có thể chọn Phe Người hoặc Phe Đá độc lập</div>
+      </div>
+      <div class="picker-bots-panel">
+        <div class="picker-bot-item">
+          <div class="picker-bot-title is-ally">🤝 Bot Đồng Minh (Phe Trái)</div>
+          <div class="picker-bot-btns">
+            <button type="button" class="bot-faction-btn active" data-bot-cmd="ALLY_BOT" data-bot-faction="RANDOM">🎲 Ngẫu nhiên</button>
+            <button type="button" class="bot-faction-btn is-human" data-bot-cmd="ALLY_BOT" data-bot-faction="HUMAN">🛡️ Người</button>
+            <button type="button" class="bot-faction-btn is-stone" data-bot-cmd="ALLY_BOT" data-bot-faction="STONE">🪨 Đá</button>
+          </div>
+        </div>
+        <div class="picker-bot-item">
+          <div class="picker-bot-title is-enemy">⚔️ Bot Địch 1 (Phe Phải)</div>
+          <div class="picker-bot-btns">
+            <button type="button" class="bot-faction-btn active" data-bot-cmd="ENEMY_BOT_1" data-bot-faction="RANDOM">🎲 Ngẫu nhiên</button>
+            <button type="button" class="bot-faction-btn is-human" data-bot-cmd="ENEMY_BOT_1" data-bot-faction="HUMAN">🛡️ Người</button>
+            <button type="button" class="bot-faction-btn is-stone" data-bot-cmd="ENEMY_BOT_1" data-bot-faction="STONE">🪨 Đá</button>
+          </div>
+        </div>
+        <div class="picker-bot-item">
+          <div class="picker-bot-title is-enemy">⚔️ Bot Địch 2 (Phe Phải)</div>
+          <div class="picker-bot-btns">
+            <button type="button" class="bot-faction-btn active" data-bot-cmd="ENEMY_BOT_2" data-bot-faction="RANDOM">🎲 Ngẫu nhiên</button>
+            <button type="button" class="bot-faction-btn is-human" data-bot-cmd="ENEMY_BOT_2" data-bot-faction="HUMAN">🛡️ Người</button>
+            <button type="button" class="bot-faction-btn is-stone" data-bot-cmd="ENEMY_BOT_2" data-bot-faction="STONE">🪨 Đá</button>
+          </div>
+        </div>
+      </div>
+      <div class="picker-grid">
+        <button type="button" class="picker-btn is-human" data-pick-faction="HUMAN">
+          <div class="picker-visual">
+            <img class="picker-building-img" src="/assets/factions/human/buildings/barracks.png" alt="Phe Người" />
+            <img class="picker-unit-img" src="/assets/factions/human/units/knight/walk_0.png" alt="" />
+          </div>
+          <div class="picker-name">🛡️ PHE NGƯỜI</div>
+          <div class="picker-desc">Bộ Binh, Cung Thủ, Xạ Thủ Súng, Kỵ Binh, Pháp Sư Hồi Máu &amp; Pháo Công Thành</div>
+          <div class="picker-cta">Vào Trận Với Phe Người</div>
+        </button>
+        <button type="button" class="picker-btn is-stone" data-pick-faction="STONE">
+          <div class="picker-visual">
+            <img class="picker-building-img" id="picker-stone-building-img" src="/assets/factions/stone/buildings/stone_barracks_lv1.webp" alt="Phe Đá" />
+            <img class="picker-unit-img" id="picker-stone-unit-img" src="" alt="" />
+          </div>
+          <div class="picker-name">🪨 PHE ĐÁ (Thạch Tộc)</div>
+          <div class="picker-desc">Thạch Binh, Ném Đá, Ẩn Ảnh, Thạch Pháp Sư, Cự Thạch Vượn &amp; Thạch Nhân Chiến Thần</div>
+          <div class="picker-cta">Vào Trận Với Phe Đá</div>
+        </button>
+      </div>
+    </div>
+  </div>
 
   <div id="hud-bottom">
     <div id="minimap-wrap">

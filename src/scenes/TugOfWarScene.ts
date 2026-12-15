@@ -1,7 +1,10 @@
 import Phaser from 'phaser';
 import {
+  BUILDING_META,
+  FactionId,
   Lane,
   Side,
+  UNIT_STATS,
   VIEW_HEIGHT,
   VIEW_WIDTH,
   WORLD_HEIGHT,
@@ -18,6 +21,7 @@ import { BuildingSystem, EXTRA_SLOT_COST } from '../systems/buildingSystem';
 import { HudController, NetworthEntry } from '../systems/hudController';
 import { MapObjectiveSystem } from '../systems/mapObjectiveSystem';
 import { UnitSystem } from '../systems/unitSystem';
+import { ensureStoneFallbackAssets, registerStoneAttackTextures } from '../utils/stoneFallbackAssets';
 
 const BASE_SPRITE_UNITS = [
   'footman',
@@ -37,11 +41,78 @@ const BASE_SPRITE_UNITS = [
   'hero_spearman',
 ] as const;
 
+const STONE_BUILDING_KEYS = [
+  'stone_barracks_lv1',
+  'stone_barracks_lv2',
+  'flint_range_lv1',
+  'flint_range_lv2',
+  'shale_sanctuary_lv1',
+  'shale_sanctuary_lv2',
+  'grove_altar_lv1',
+  'grove_altar_lv2',
+  'ape_cavern_lv1',
+  'ape_cavern_lv2',
+  'boulder_foundry_lv1',
+  'boulder_foundry_lv2',
+  'siege_platform_lv1',
+  'siege_platform_lv2',
+  'wargod_citadel_lv1',
+  'wargod_citadel_lv2',
+] as const;
+
+const STONE_SHEET_UNITS = [
+  'stone_footman',
+  'granite_guardian',
+  'stone_slinger',
+  'stone_crossbowman',
+  'shale_stalker',
+  'shale_stalker_lv2',
+  'stone_mage',
+  'stone_mage_lv2',
+  'stone_ape',
+  'stone_ape_lv2',
+  'boulder_roller',
+  'boulder_roller_lv2',
+  'siege_behemoth',
+  'stone_wargod',
+  'stone_wargod_lv2',
+] as const;
+
+const STONE_FX_KEYS = [
+  'fx_cleave_cyan',
+  'fx_slam_amber',
+  'fx_rock_bolt',
+  'fx_blade_dash',
+  'fx_stun_shockwave',
+  'fx_stone_wave',
+  'fx_buff_shield',
+  'fx_boulder_roll_trail',
+  'fx_ape_pounce_impact',
+  'fx_petrify_heal',
+  'fx_siege_boulder_blast',
+  'fx_wargod_uppercut',
+] as const;
+
 const WAVE_INTERVAL_SEC = 20.0;
 const MIN_ZOOM = VIEW_HEIGHT / WORLD_HEIGHT;
 const MAX_ZOOM = 2.0;
 
 export class TugOfWarScene extends Phaser.Scene {
+  private commanderFactions: Record<CommanderId, FactionId> = {
+    PLAYER: 'HUMAN',
+    ALLY_BOT: 'STONE',
+    ENEMY_BOT_1: 'STONE',
+    ENEMY_BOT_2: 'HUMAN',
+  };
+  private botPickerModes: Record<'ALLY_BOT' | 'ENEMY_BOT_1' | 'ENEMY_BOT_2', FactionId | 'RANDOM'> = {
+    ALLY_BOT: 'RANDOM',
+    ENEMY_BOT_1: 'RANDOM',
+    ENEMY_BOT_2: 'RANDOM',
+  };
+  private matchStarted = false;
+  private stonePortraitCache: Record<string, string> = {};
+  private stoneBuildingIconCache: Record<string, string> = {};
+
   private commanders!: Record<CommanderId, CommanderEconomy>;
   private botController = new BotController();
   private gameOver = false;
@@ -66,12 +137,33 @@ export class TugOfWarScene extends Phaser.Scene {
     super('TugOfWarScene');
   }
 
+  init(data?: {
+    factions?: Partial<Record<CommanderId, FactionId>>;
+    botPickerModes?: Partial<Record<'ALLY_BOT' | 'ENEMY_BOT_1' | 'ENEMY_BOT_2', FactionId | 'RANDOM'>>;
+    skipPicker?: boolean;
+  }) {
+    if (data?.factions) {
+      this.commanderFactions = {
+        ...this.commanderFactions,
+        ...data.factions,
+      };
+    }
+    if (data?.botPickerModes) {
+      this.botPickerModes = {
+        ...this.botPickerModes,
+        ...data.botPickerModes,
+      };
+    }
+    this.matchStarted = Boolean(data?.skipPicker);
+  }
+
   private initCommanders() {
     this.commanders = {
       PLAYER: {
         id: 'PLAYER',
         label: 'Bạn (Phe Xanh)',
         side: 'LEFT',
+        faction: this.commanderFactions.PLAYER,
         isBot: false,
         doctrine: 'TACTICAL',
         gold: 220,
@@ -84,6 +176,7 @@ export class TugOfWarScene extends Phaser.Scene {
         id: 'ALLY_BOT',
         label: 'Bot Đồng Minh',
         side: 'LEFT',
+        faction: this.commanderFactions.ALLY_BOT,
         isBot: true,
         doctrine: 'VANGUARD',
         gold: 220,
@@ -96,6 +189,7 @@ export class TugOfWarScene extends Phaser.Scene {
         id: 'ENEMY_BOT_1',
         label: 'Bot Địch 1',
         side: 'RIGHT',
+        faction: this.commanderFactions.ENEMY_BOT_1,
         isBot: true,
         doctrine: 'VANGUARD',
         gold: 220,
@@ -108,6 +202,7 @@ export class TugOfWarScene extends Phaser.Scene {
         id: 'ENEMY_BOT_2',
         label: 'Bot Địch 2',
         side: 'RIGHT',
+        faction: this.commanderFactions.ENEMY_BOT_2,
         isBot: true,
         doctrine: 'TACTICAL',
         gold: 220,
@@ -147,6 +242,7 @@ export class TugOfWarScene extends Phaser.Scene {
         id,
         label: cmd.label,
         side: cmd.side,
+        faction: cmd.faction,
         gold: cmd.gold,
         assetsValue,
         networth: cmd.gold + assetsValue,
@@ -216,6 +312,17 @@ export class TugOfWarScene extends Phaser.Scene {
     ]) {
       this.load.image(key, `${mapPath}/${key}.webp`);
     }
+
+    // === BỘ LẠC THẠCH TỘC (STONE) ===
+    for (const key of STONE_BUILDING_KEYS) {
+      this.load.image(key, `/assets/factions/stone/buildings/${key}.webp`);
+    }
+    for (const u of STONE_SHEET_UNITS) {
+      this.load.image(`${u}_sheet_raw`, `/assets/factions/stone/units/${u}_3x4.webp`);
+    }
+    for (const fx of STONE_FX_KEYS) {
+      this.load.image(fx, `/assets/factions/stone/fx/${fx}.webp`);
+    }
   }
 
   create() {
@@ -223,12 +330,21 @@ export class TugOfWarScene extends Phaser.Scene {
     this.matchElapsedSec = 0;
     this.waveTimer = WAVE_INTERVAL_SEC;
     this.mapCastleTier = 1;
+    const statusEl = document.getElementById('match-status');
+    if (statusEl) {
+      statusEl.textContent = 'Kéo chuột hoặc bấm W / A / X / D • Chọn ô đất ở 2 góc để xây nhà';
+    }
     this.initCommanders();
     this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     this.cameras.main.setZoom(1);
     this.cameras.main.scrollY = (WORLD_HEIGHT - VIEW_HEIGHT) / 2;
     this.clampCameraScroll();
 
+    this.sliceStoneUnitSheets();
+    const fallbacks = ensureStoneFallbackAssets(this, this.stonePortraitCache);
+    this.stoneBuildingIconCache = { ...this.stoneBuildingIconCache, ...fallbacks.buildingIcons };
+    this.stonePortraitCache = { ...this.stonePortraitCache, ...fallbacks.unitPortraits };
+    registerStoneAttackTextures(this);
     this.registerAnimations();
     this.drawMap();
 
@@ -283,12 +399,185 @@ export class TugOfWarScene extends Phaser.Scene {
     this.buildingSystem.refreshSlotUnlockVisuals('LEFT', this.getSideCastleTier('LEFT'));
     this.buildingSystem.refreshSlotUnlockVisuals('RIGHT', this.getSideCastleTier('RIGHT'));
     this.setupInputs();
+    this.setupFactionSwitchers();
+    this.setupStartFactionPicker();
     this.initHud();
+  }
+
+  private setupStartFactionPicker() {
+    const overlay = document.getElementById('faction-picker-overlay');
+    if (!overlay) return;
+
+    const stoneBImg = document.getElementById('picker-stone-building-img') as HTMLImageElement | null;
+    if (stoneBImg) {
+      stoneBImg.src =
+        this.stoneBuildingIconCache['stone_barracks_lv1'] ||
+        '/assets/factions/stone/buildings/stone_barracks_lv1.webp';
+    }
+    const stoneUImg = document.getElementById('picker-stone-unit-img') as HTMLImageElement | null;
+    const stonePortrait =
+      this.stonePortraitCache['stone_wargod_lv2'] || this.stonePortraitCache['granite_guardian'];
+    if (stoneUImg && stonePortrait) {
+      stoneUImg.src = stonePortrait;
+    }
+
+    const syncBotModeButtons = () => {
+      overlay.querySelectorAll<HTMLButtonElement>('.bot-faction-btn').forEach((btn) => {
+        const cmd = btn.dataset.botCmd as 'ALLY_BOT' | 'ENEMY_BOT_1' | 'ENEMY_BOT_2' | undefined;
+        const mode = btn.dataset.botFaction as FactionId | 'RANDOM' | undefined;
+        if (!cmd || !mode) return;
+        btn.classList.toggle('active', this.botPickerModes[cmd] === mode);
+      });
+    };
+    syncBotModeButtons();
+
+    if (this.matchStarted) {
+      overlay.classList.add('is-hidden');
+      return;
+    }
+
+    overlay.classList.remove('is-hidden');
+
+    const resolveBotFaction = (mode: FactionId | 'RANDOM'): FactionId =>
+      mode === 'RANDOM' ? (Math.random() < 0.5 ? 'HUMAN' : 'STONE') : mode;
+
+    const onPick = (e: Event) => {
+      const botBtn = (e.target as HTMLElement | null)?.closest('[data-bot-cmd]') as HTMLButtonElement | null;
+      if (botBtn) {
+        const cmd = botBtn.dataset.botCmd as 'ALLY_BOT' | 'ENEMY_BOT_1' | 'ENEMY_BOT_2' | undefined;
+        const mode = botBtn.dataset.botFaction as FactionId | 'RANDOM' | undefined;
+        if (cmd && (mode === 'RANDOM' || mode === 'HUMAN' || mode === 'STONE')) {
+          this.botPickerModes[cmd] = mode;
+          syncBotModeButtons();
+        }
+        return;
+      }
+
+      const btn = (e.target as HTMLElement | null)?.closest('[data-pick-faction]') as HTMLElement | null;
+      if (!btn) return;
+      const chosen = btn.dataset.pickFaction as FactionId | undefined;
+      if (chosen !== 'HUMAN' && chosen !== 'STONE') return;
+
+      overlay.classList.add('is-hidden');
+      this.scene.restart({
+        factions: {
+          PLAYER: chosen,
+          ALLY_BOT: resolveBotFaction(this.botPickerModes.ALLY_BOT),
+          ENEMY_BOT_1: resolveBotFaction(this.botPickerModes.ENEMY_BOT_1),
+          ENEMY_BOT_2: resolveBotFaction(this.botPickerModes.ENEMY_BOT_2),
+        },
+        botPickerModes: { ...this.botPickerModes },
+        skipPicker: true,
+      });
+    };
+
+    overlay.addEventListener('click', onPick);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      overlay.removeEventListener('click', onPick);
+    });
+  }
+
+  private setupFactionSwitchers() {
+    const syncButtons = () => {
+      document.querySelectorAll<HTMLButtonElement>('.faction-btn').forEach((btn) => {
+        const cmd = btn.dataset.cmd as CommanderId | undefined;
+        const faction = btn.dataset.faction as FactionId | undefined;
+        if (!cmd || !faction) return;
+        btn.classList.toggle('active', this.commanderFactions[cmd] === faction);
+      });
+    };
+
+    syncButtons();
+
+    const onClick = (e: Event) => {
+      const target = (e.target as HTMLElement | null)?.closest('.faction-btn') as HTMLButtonElement | null;
+      if (!target) return;
+      const cmd = target.dataset.cmd as CommanderId | undefined;
+      const faction = target.dataset.faction as FactionId | undefined;
+      if (!cmd || (faction !== 'HUMAN' && faction !== 'STONE')) return;
+
+      if (this.commanderFactions[cmd] !== faction) {
+        this.scene.restart({
+          factions: {
+            ...this.commanderFactions,
+            [cmd]: faction,
+          },
+          botPickerModes: { ...this.botPickerModes },
+          skipPicker: true,
+        });
+      }
+    };
+
+    const hudTop = document.getElementById('hud-top');
+    hudTop?.addEventListener('click', onClick);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      hudTop?.removeEventListener('click', onClick);
+    });
+  }
+
+  private sliceStoneUnitSheets() {
+    for (const u of STONE_SHEET_UNITS) {
+      const rawKey = `${u}_sheet_raw`;
+      if (!this.textures.exists(rawKey)) continue;
+
+      const rawTex = this.textures.get(rawKey);
+      if (rawTex.key === '__MISSING') continue;
+
+      const src = rawTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+      if (!src) continue;
+      if (src instanceof HTMLImageElement && (!src.complete || src.naturalWidth < 4)) continue;
+
+      const w = src instanceof HTMLImageElement ? src.naturalWidth || src.width : src.width;
+      const h = src instanceof HTMLImageElement ? src.naturalHeight || src.height : src.height;
+      if (w < 4 || h < 3) continue;
+
+      const frameWidth = Math.floor(w / 4);
+      const frameHeight = Math.floor(h / 3);
+      if (frameWidth <= 0 || frameHeight <= 0) continue;
+
+      if (!this.textures.exists(u)) {
+        this.textures.addSpriteSheet(u, src as HTMLImageElement, {
+          frameWidth,
+          frameHeight,
+        });
+      }
+
+      if (!this.stonePortraitCache[u]) {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = frameWidth;
+          canvas.height = frameHeight;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(src, 0, 0, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight);
+            this.stonePortraitCache[u] = canvas.toDataURL('image/png');
+          }
+        } catch {
+          // Ignore canvas taint/serialization errors
+        }
+      }
+    }
   }
 
   private initHud() {
     this.hud = new HudController(
       {
+        getFaction: () => this.commanders.PLAYER.faction,
+        getUnitIconSrc: (unitType) => {
+          const stats = UNIT_STATS[unitType];
+          if (stats.isSheet3x4) {
+            return this.stonePortraitCache[stats.animKey] ?? '';
+          }
+          return `/assets/factions/human/units/${stats.animKey}/walk_0.png`;
+        },
+        getBuildingIconSrc: (type, upgraded) => {
+          const meta = BUILDING_META[type];
+          const spriteKey = upgraded && meta.upgradedSpriteKey ? meta.upgradedSpriteKey : meta.baseSpriteKey;
+          if (this.stoneBuildingIconCache[spriteKey]) {
+            return this.stoneBuildingIconCache[spriteKey];
+          }
+          return upgraded && meta.upgradedIconPath ? meta.upgradedIconPath : meta.iconPath;
+        },
         getGold: () => this.commanders.PLAYER.gold,
         getCastleTier: () => this.commanders.PLAYER.castleTier,
         getMapCastleTier: () => this.mapCastleTier,
@@ -352,6 +641,9 @@ export class TugOfWarScene extends Phaser.Scene {
         this.clampCameraScroll();
       }
     );
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.hud.destroy();
+    });
     this.syncHud();
     this.hud.updateWaveTimer(
       this.waveTimer,
@@ -363,32 +655,60 @@ export class TugOfWarScene extends Phaser.Scene {
 
   private registerAnimations() {
     for (const u of BASE_SPRITE_UNITS) {
-      this.anims.create({
-        key: `${u}_walk`,
-        frames: [0, 1, 2, 3].map((i) => ({ key: `${u}_walk_${i}` })),
-        frameRate: 6,
-        repeat: -1,
-      });
-      this.anims.create({
-        key: `${u}_attack`,
-        frames: [0, 1, 2, 3].map((i) => ({ key: `${u}_attack_${i}` })),
-        frameRate: 6,
-        repeat: -1,
-      });
+      if (!this.anims.exists(`${u}_walk`)) {
+        this.anims.create({
+          key: `${u}_walk`,
+          frames: [0, 1, 2, 3].map((i) => ({ key: `${u}_walk_${i}` })),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists(`${u}_attack`)) {
+        this.anims.create({
+          key: `${u}_attack`,
+          frames: [0, 1, 2, 3].map((i) => ({ key: `${u}_attack_${i}` })),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
     }
 
-    this.anims.create({
-      key: 'vfx_explosion',
-      frames: [0, 1, 2, 3].map((i) => ({ key: `fx_explosion_${i}` })),
-      frameRate: 12,
-      repeat: 0,
-    });
-    this.anims.create({
-      key: 'vfx_holy',
-      frames: [0, 1, 2, 3].map((i) => ({ key: `fx_holy_${i}` })),
-      frameRate: 12,
-      repeat: 0,
-    });
+    for (const u of STONE_SHEET_UNITS) {
+      if (!this.textures.exists(u)) continue;
+      if (!this.anims.exists(`${u}_walk`)) {
+        this.anims.create({
+          key: `${u}_walk`,
+          frames: this.anims.generateFrameNumbers(u, { start: 0, end: 3 }),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists(`${u}_attack`)) {
+        this.anims.create({
+          key: `${u}_attack`,
+          frames: this.anims.generateFrameNumbers(u, { start: 4, end: 7 }),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
+    }
+
+    if (!this.anims.exists('vfx_explosion')) {
+      this.anims.create({
+        key: 'vfx_explosion',
+        frames: [0, 1, 2, 3].map((i) => ({ key: `fx_explosion_${i}` })),
+        frameRate: 12,
+        repeat: 0,
+      });
+    }
+    if (!this.anims.exists('vfx_holy')) {
+      this.anims.create({
+        key: 'vfx_holy',
+        frames: [0, 1, 2, 3].map((i) => ({ key: `fx_holy_${i}` })),
+        frameRate: 12,
+        repeat: 0,
+      });
+    }
 
     if (!this.textures.exists('proj_bullet')) {
       const bg = this.make.graphics({ x: 0, y: 0 }, false);
@@ -670,6 +990,23 @@ export class TugOfWarScene extends Phaser.Scene {
   update(_time: number, deltaMs: number) {
     if (this.gameOver) return;
     const dt = deltaMs / 1000;
+
+    if (!this.matchStarted) {
+      const slots = this.buildingSystem.getSlots();
+      const structures = this.mapObjectiveSystem.getStructures();
+      this.hud.drawMinimap({
+        scrollX: this.cameras.main.scrollX,
+        scrollY: this.cameras.main.scrollY,
+        zoom: this.cameras.main.zoom,
+        buildings: slots.filter((s) => s.building).map((s) => ({ x: s.x, y: s.y, side: s.side })),
+        structures: structures
+          .filter((st) => st.hp > 0)
+          .map((st) => ({ x: st.x, y: st.y, side: st.alliedSide, isMain: st.lane === 'MAIN' })),
+        units: [],
+      });
+      return;
+    }
+
     this.matchElapsedSec += dt;
 
     const targetMapTier =

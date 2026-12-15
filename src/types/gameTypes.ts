@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { BuildingType, Lane, Side, UnitType } from '../config/gameConfig';
+import { BuildingType, FactionId, Lane, Side, UnitType } from '../config/gameConfig';
 import { CommanderId } from '../systems/botController';
 
 export type GarrisonSide = 'NEUTRAL_GARRISON';
@@ -24,6 +24,7 @@ export interface BuildSlot {
 export interface Building {
   slot: BuildSlot;
   side: Side;
+  faction: FactionId;
   ownerId: CommanderId;
   type: BuildingType;
   upgraded: boolean;
@@ -83,6 +84,7 @@ export interface CaptureOutpost {
 
 export interface Unit {
   type: UnitType;
+  faction: FactionId;
   side: Side;
   ownerId: CommanderId;
   lane: Lane;
@@ -110,7 +112,12 @@ export interface Unit {
   disarmCooldownTimer: number;
   chargeCooldownTimer: number;
   tossCooldownTimer: number;
+  pounceCooldownTimer: number;
+  phaseDashCooldownTimer: number;
+  waveCooldownTimer: number;
+  hitCounter: number;
   isCastingDisarm: boolean;
+  isCastingSkill: boolean;
   isCharging: boolean;
   isBeingThrown: boolean;
   isTossingAlly: boolean;
@@ -123,10 +130,22 @@ export interface Unit {
   assassinPlan: 'NONE' | 'RETREAT_LANE' | 'FLANK_OTHER_LANE';
   assassinPlanLane: Lane | null;
   assassinPlanTimer: number;
+  retreatCooldownTimer: number;
+  dashResetReady: boolean;
   rerouteLane: Lane | null;
   laneSwitchCooldown: number;
   disarmedTimer: number;
   stunnedTimer: number;
+  slowTimer: number;
+  evasionBuffTimer: number;
+  armorBuffTimer: number;
+  armorBuffAmount: number;
+  armorBuffRegenPerSec: number;
+  apeArmorBuffTimer: number;
+  apeArmorBuffAmount: number;
+  petrifyTimer: number;
+  petrifyHealPerSec: number;
+  petrifyCooldownTimer: number;
   damageBoostTimer: number;
   lastHitSide: Side | null;
   lastHitOwnerId: CommanderId | null;

@@ -1,7 +1,8 @@
 import {
-  BUILDABLE_BUILDING_TYPES,
   BUILDING_META,
   BuildingType,
+  FACTION_BUILDING_TYPES,
+  FactionId,
   getEffectiveBuildingCost,
   Lane,
   Side,
@@ -16,6 +17,9 @@ import { getLaneY } from '../map/laneGeometry';
 import { EXTRA_SLOT_COST } from './buildingSystem';
 
 export interface HudCallbacks {
+  getFaction: () => FactionId;
+  getUnitIconSrc: (unitType: UnitType) => string;
+  getBuildingIconSrc?: (type: BuildingType, upgraded: boolean) => string;
   getGold: () => number;
   getCastleTier: () => number;
   getMapCastleTier: () => number;
@@ -64,6 +68,7 @@ export interface NetworthEntry {
   id: string;
   label: string;
   side: Side;
+  faction: FactionId;
   gold: number;
   assetsValue: number;
   networth: number;
@@ -73,6 +78,9 @@ export interface NetworthEntry {
 export class HudController {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private onMouseDown: (e: MouseEvent) => void;
+  private onMouseMove: (e: MouseEvent) => void;
+  private onMouseUp: () => void;
 
   constructor(private callbacks: HudCallbacks, onJumpCamera: (worldX: number, worldY: number) => void) {
     this.canvas = document.getElementById('minimap') as HTMLCanvasElement;
@@ -86,16 +94,26 @@ export class HudController {
       onJumpCamera(rx * WORLD_WIDTH - VIEW_WIDTH / 2, ry * WORLD_HEIGHT - VIEW_HEIGHT / 2);
     };
 
-    this.canvas.addEventListener('mousedown', (e) => {
+    this.onMouseDown = (e: MouseEvent) => {
       dragging = true;
       jump(e);
-    });
-    window.addEventListener('mousemove', (e) => {
+    };
+    this.onMouseMove = (e: MouseEvent) => {
       if (dragging) jump(e);
-    });
-    window.addEventListener('mouseup', () => {
+    };
+    this.onMouseUp = () => {
       dragging = false;
-    });
+    };
+
+    this.canvas.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('mouseup', this.onMouseUp);
+  }
+
+  destroy() {
+    this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('mouseup', this.onMouseUp);
   }
 
   private ensureWaveTimerElement(): HTMLElement {
@@ -155,9 +173,10 @@ export class HudController {
   }
 
   private getBuildingIconSrc(type: BuildingType, upgraded = false): string {
+    const custom = this.callbacks.getBuildingIconSrc?.(type, upgraded);
+    if (custom) return custom;
     const meta = BUILDING_META[type];
-    const key = upgraded && meta.upgradedSpriteKey ? meta.upgradedSpriteKey : meta.baseSpriteKey;
-    return `/assets/factions/human/buildings/${key.replace(/^building_/, '')}.png`;
+    return upgraded && meta.upgradedIconPath ? meta.upgradedIconPath : meta.iconPath;
   }
 
   private getUnitTypeForCard(type: BuildingType, upgraded: boolean): UnitType {
@@ -168,28 +187,20 @@ export class HudController {
     if (type === 'arena') return upgraded ? 'champion_brawler' : 'brawler';
     if (type === 'assassin_guild') return upgraded ? 'master_assassin' : 'assassin';
     if (type === 'mythic_hall') return upgraded ? 'hero_spearman' : 'spearman';
-    return 'cannon';
+
+    if (type === 'stone_barracks') return upgraded ? 'granite_guardian' : 'stone_footman';
+    if (type === 'flint_range') return upgraded ? 'stone_crossbowman' : 'stone_slinger';
+    if (type === 'shale_sanctuary') return upgraded ? 'shale_stalker_lv2' : 'shale_stalker';
+    if (type === 'grove_altar') return upgraded ? 'stone_mage_lv2' : 'stone_mage';
+    if (type === 'ape_cavern') return upgraded ? 'stone_ape_lv2' : 'stone_ape';
+    if (type === 'boulder_foundry') return upgraded ? 'boulder_roller_lv2' : 'boulder_roller';
+    if (type === 'siege_platform') return upgraded ? 'siege_behemoth_lv2' : 'siege_behemoth';
+    if (type === 'wargod_citadel') return upgraded ? 'stone_wargod_lv2' : 'stone_wargod';
+    return upgraded ? 'cannon_lv2' : 'cannon';
   }
 
   private getShortBuildingTitle(type: BuildingType): string {
-    switch (type) {
-      case 'barracks':
-        return 'Trại Lính';
-      case 'archery':
-        return 'Cung Thủ';
-      case 'assassin_guild':
-        return 'Sát Thủ';
-      case 'sanctuary':
-        return 'Vinh Danh';
-      case 'stables':
-        return 'Kỵ Binh';
-      case 'arena':
-        return 'Lực Sĩ';
-      case 'workshop':
-        return 'Xưởng Pháo';
-      case 'mythic_hall':
-        return 'Huyền Thoại';
-    }
+    return BUILDING_META[type].shortTitle;
   }
 
   private createIconCard(opts: {
@@ -342,9 +353,10 @@ export class HudController {
       .sort((a, b) => b.networth - a.networth)
       .map((e) => {
         const color = e.side === 'LEFT' ? '#60a5fa' : '#f87171';
+        const fIcon = e.faction === 'STONE' ? '🪨' : '🛡️';
         return `
           <div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.07);">
-            <span style="color:${color};font-weight:600;">${e.label} <span style="opacity:0.75;font-size:11px;">(T${e.tier})</span></span>
+            <span style="color:${color};font-weight:600;">${fIcon} ${e.label} <span style="opacity:0.75;font-size:11px;">(T${e.tier})</span></span>
             <span style="font-variant-numeric:tabular-nums;color:#fde047;font-weight:700;">${e.networth}g</span>
           </div>
         `;
@@ -431,8 +443,9 @@ export class HudController {
         mainDock.appendChild(note);
       }
     } else if (!sel.building) {
+      const faction = this.callbacks.getFaction();
       defaultInfo = `Ô #${sel.slotId + 1} (${sel.zone === 'TOP_CORNER' ? 'Góc Trên' : 'Góc Dưới'}) · Chọn biểu tượng nhà để xây (đã có Lv1 cùng loại sẽ tự ghép lên ★Lv2).`;
-      BUILDABLE_BUILDING_TYPES.forEach((t) => {
+      FACTION_BUILDING_TYPES[faction].forEach((t) => {
         const meta = BUILDING_META[t];
         const tierOk = tier >= meta.requiredCastleTier;
         const ownerCount = this.callbacks.getOwnerBuildingCount(t);
@@ -452,7 +465,7 @@ export class HudController {
             costText: tierOk ? `${price}g` : `Cấp ${meta.requiredCastleTier}`,
             costTone: !tierOk ? 'muted' : gold >= price ? 'gold' : 'short',
             imgSrc: this.getBuildingIconSrc(t, hasLv1),
-            miniImgSrc: `/assets/factions/human/units/${unitStats.animKey}/walk_0.png`,
+            miniImgSrc: this.callbacks.getUnitIconSrc(unitType),
             cornerText: !tierOk ? `T${meta.requiredCastleTier}` : hasLv1 ? '★Lv2' : undefined,
             cornerClass: !tierOk ? 'is-lock' : undefined,
             leftCornerText: tierOk && surchargePct > 0 ? `+${surchargePct}%` : undefined,
@@ -498,7 +511,7 @@ export class HudController {
             costText: '★ Cấp 2',
             costTone: 'gold',
             imgSrc: this.getBuildingIconSrc(b.type, true),
-            miniImgSrc: `/assets/factions/human/units/${unitStats.animKey}/walk_0.png`,
+            miniImgSrc: this.callbacks.getUnitIconSrc(b.unitType),
             cornerText: 'MAX',
             extraClass: 'wide',
             isStatic: true,
@@ -515,7 +528,7 @@ export class HudController {
             costText: `${b.inPlaceUpgradeCost}g`,
             costTone: gold >= b.inPlaceUpgradeCost ? 'gold' : 'short',
             imgSrc: this.getBuildingIconSrc(b.type, true),
-            miniImgSrc: `/assets/factions/human/units/${lv2UnitStats.animKey}/walk_0.png`,
+            miniImgSrc: this.callbacks.getUnitIconSrc(lv2UnitType),
             cornerText: '▲ Lv2',
             leftCornerText: surchargePct > 0 ? `+${surchargePct}%` : undefined,
             extraClass: 'wide is-upgrade',
@@ -566,10 +579,19 @@ export class HudController {
     }
 
     // Cụm nâng cấp toàn cục bên phải (Cấp Quân cá nhân & Cung Lửa)
+    const faction = this.callbacks.getFaction();
     if (tier < 3) {
       const nextTier = tier + 1;
       const tierCost = tier === 1 ? 260 : 420;
-      const tierImg = `/assets/factions/human/units/${nextTier === 2 ? 'knight' : 'hero_spearman'}/walk_0.png`;
+      const tierUnitType: UnitType =
+        faction === 'STONE'
+          ? nextTier === 2
+            ? 'granite_guardian'
+            : 'stone_wargod'
+          : nextTier === 2
+            ? 'knight'
+            : 'hero_spearman';
+      const tierImg = this.callbacks.getUnitIconSrc(tierUnitType);
       const tierHover = `Nâng Cấp Quân cá nhân lên Lv${nextTier} (${tierCost}g) · Tự mở khóa lính & nhà cấp ${nextTier} cho riêng bạn (không ảnh hưởng Nhà Chính hay ô đất)`;
 
       globalDock.appendChild(
@@ -590,7 +612,11 @@ export class HudController {
       );
     }
 
-    if (!this.callbacks.hasFireArrows() && this.callbacks.hasBuildingType('sanctuary')) {
+    if (
+      faction === 'HUMAN' &&
+      !this.callbacks.hasFireArrows() &&
+      this.callbacks.hasBuildingType('sanctuary')
+    ) {
       const fireHover = 'Nghiên cứu Cung Lửa (170g) · Cung Thủ gây +10% sát thương và đốt cháy mặt đất';
       globalDock.appendChild(
         this.createIconCard({
